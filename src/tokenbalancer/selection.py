@@ -63,7 +63,7 @@ class WeightedRandomStrategy(SelectionStrategy):
     """
 
     def choose(self, candidates: list[BackendKey], state: dict[str, KeyLoadState]) -> BackendKey:
-        weights = [max(c.weight, 1) for c in candidates]
+        weights = [max(c.weight or 1, 1) for c in candidates]
         return random.choices(candidates, weights=weights, k=1)[0]
 
 

@@ -57,6 +57,16 @@ def test_weighted_random_favors_the_heavier_key():
     assert picks.count("heavy") > picks.count("light") * 5
 
 
+def test_weighted_random_tolerates_none_weight():
+    # A malformed/manually-edited row could have a None weight even though the
+    # column is NOT NULL in practice — the strategy shouldn't crash on it.
+    none_weight, normal = _key("none", weight=None), _key("normal", weight=1)
+    state = {"none": KeyLoadState(), "normal": KeyLoadState()}
+
+    picks = {WeightedRandomStrategy().choose([none_weight, normal], state).id for _ in range(50)}
+    assert picks <= {"none", "normal"}
+
+
 def test_weighted_random_clamps_nonpositive_weight_to_one():
     zero_weight, normal = _key("zero", weight=0), _key("normal", weight=1)
     state = {"zero": KeyLoadState(), "normal": KeyLoadState()}

@@ -89,6 +89,10 @@ class KeyStore:
     async def create_key(
         self, *, key_id: str, provider: str, label: str, api_key: str, base_url: str, weight: int = 1
     ) -> BackendKey:
+        try:
+            weight = max(1, int(weight))
+        except (TypeError, ValueError):
+            weight = 1
         conn = await get_connection(self._db_path)
         try:
             await conn.execute(
