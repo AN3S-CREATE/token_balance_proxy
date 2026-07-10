@@ -29,16 +29,17 @@ OpenAI-compatible error envelope on all 4xx/5xx:
 ```
 `retry_after` (seconds, integer) is populated whenever derivable from an upstream response; omitted otherwise. `X-Request-ID` is present on error responses too, so a user can hand it back for debugging.
 
-## Admin (Phase 2+, stubbed in Phase 0/1)
+## Admin
 
 Authenticate with `X-Admin-Key: <master-key>`, compared in constant time. Never accessible via a virtual key.
 
-- `POST /admin/backend-keys` — register a backend key (provider, label, key, base_url).
-- `GET /admin/backend-keys` — list backend keys (key value never returned, only label/provider/last_used/enabled).
+Live since Phase 2:
+- `POST /admin/backend-keys` — register a backend key (`provider`, `label`, `api_key`, `base_url`; `id` optional, auto-generated if omitted). Upserts by `id`.
+- `GET /admin/backend-keys` — list backend keys (`api_key` never returned, only id/label/provider/base_url/enabled/created_at).
 - `DELETE /admin/backend-keys/{id}` — revoke.
 - `GET /admin/backend-keys/usage` — the usage dashboard: per-key requests/tokens/errors/last_used.
+
+Land in Phase 3:
 - `POST /admin/virtual-keys` — issue a virtual key (returned once, in plaintext, at creation only).
 - `GET /admin/virtual-keys` — list virtual keys (hash/metadata only).
 - `DELETE /admin/virtual-keys/{id}` — revoke.
-
-These routes are specified now so Phase 1's single-key implementation doesn't paint itself into a corner, but they are not implemented until Phase 2/3 per the roadmap.

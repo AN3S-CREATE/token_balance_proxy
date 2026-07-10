@@ -1,0 +1,56 @@
+import pytest
+
+from tokenbalancer.db import init_db
+from tokenbalancer.key_store import KeyStore
+
+
+@pytest.mark.asyncio
+async def test_create_and_list_keys(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = KeyStore(db_path)
+
+    await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x")
+
+    keys = await store.list_keys()
+    assert len(keys) == 1
+    assert keys[0].id == "k1"
+    assert keys[0].api_key == "sk-1"
+
+    usage = await store.usage_snapshot()
+    assert usage[0]["id"] == "k1"
+    assert usage[0]["requests"] == 0
+
+
+@pytest.mark.asyncio
+async def test_delete_key(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = KeyStore(db_path)
+    await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x")
+
+    await store.delete_key("k1")
+
+    assert await store.list_keys() == []
+
+
+@pytest.mark.asyncio
+async def test_seed_from_settings_only_seeds_once(tmp_path):
+    from tokenbalancer.config import Settings
+
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = KeyStore(db_path)
+    # _env_file=None: don't let a developer's real .env (which may itself define
+    # backend keys) leak into this test — it must be hermetic regardless of cwd state.
+    settings = Settings(
+        _env_file=None, backend_api_key="sk-legacy", backend_base_url="http://legacy", db_path=db_path
+    )
+
+    await store.seed_from_settings(settings)
+    await store.seed_from_settings(settings)  # second call must be a no-op
+
+    keys = await store.list_keys()
+    assert len(keys) == 1
+    assert keys[0].id == "default"
+    assert keys[0].api_key == "sk-legacy"

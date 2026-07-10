@@ -7,10 +7,13 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from tokenbalancer.adapters.openai_compatible import OpenAICompatibleAdapter
 from tokenbalancer.config import get_settings
+from tokenbalancer.db import init_db
+from tokenbalancer.key_store import KeyStore
 from tokenbalancer.logging import configure_logging, get_logger
-from tokenbalancer.routers import health, openai_compat
+from tokenbalancer.routers import admin, health, openai_compat
+from tokenbalancer.selection import KeySelector
+from tokenbalancer.usage_writer import UsageWriter
 
 logger = get_logger(__name__)
 
@@ -20,23 +23,31 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     configure_logging(settings.log_level)
 
-    http_client = httpx.AsyncClient(timeout=settings.request_timeout_seconds)
-    app.state.http_client = http_client
-    app.state.adapter = OpenAICompatibleAdapter(
-        base_url=settings.backend_base_url,
-        api_key=settings.backend_api_key or "",
-        client=http_client,
-    )
+    await init_db(settings.db_path)
 
+    key_store = KeyStore(settings.db_path)
+    await key_store.seed_from_settings(settings)
+
+    usage_writer = UsageWriter(settings.db_path)
+    usage_writer.start()
+
+    http_client = httpx.AsyncClient(timeout=settings.request_timeout_seconds)
+
+    app.state.http_client = http_client
+    app.state.key_store = key_store
+    app.state.usage_writer = usage_writer
+    app.state.key_selector = KeySelector()
+
+    configured_keys = await key_store.list_keys()
     logger.info(
         "startup",
-        backend_provider=settings.backend_provider,
-        backend_base_url=settings.backend_base_url,
-        backend_key_configured=bool(settings.backend_api_key),
+        backend_keys_configured=len(configured_keys),
+        backend_key_ids=[k.id for k in configured_keys],
     )
 
     yield
 
+    await usage_writer.stop()
     await http_client.aclose()
     logger.info("shutdown")
 
@@ -80,6 +91,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health.router)
     app.include_router(openai_compat.router)
+    app.include_router(admin.router)
 
     return app
 

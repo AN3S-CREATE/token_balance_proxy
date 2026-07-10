@@ -5,11 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Phase 1 config: a single hardcoded backend key, loaded from environment.
-
-    Phase 2 replaces backend_* fields with a proper multi-key store (SQLite +
-    admin API); they stay here for now so the passthrough proxy has something
-    real to call.
+    """Backend keys now live in SQLite (see key_store.py), managed through the
+    admin API. The fields below are only used once, at first startup, to seed
+    that table if it's empty — so a fresh `docker compose up` still works with
+    nothing but a `.env` file. After the first run, edit keys via the admin
+    API; changing these env vars won't touch already-seeded rows.
     """
 
     model_config = SettingsConfigDict(env_prefix="TOKENBALANCER_", env_file=".env", extra="ignore")
@@ -18,9 +18,14 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # Seed option 1: a JSON array of {id, provider, label, api_key, base_url}.
+    backend_keys_json: str | None = None
+
+    # Seed option 2 (Phase 1 compatibility): a single key from plain env vars.
     backend_provider: str = "openai"
     backend_api_key: str | None = None
     backend_base_url: str = "https://api.openai.com/v1"
+
     request_timeout_seconds: float = 60.0
 
     admin_master_key: str | None = None
