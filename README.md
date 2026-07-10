@@ -29,7 +29,7 @@ Issue a virtual key for each user/agent/IDE window, then point them at the proxy
 
 ```bash
 curl -X POST localhost:8000/admin/virtual-keys -H "X-Admin-Key: change-me" -H "Content-Type: application/json" \
-  -d '{"label": "Cursor - laptop", "owner": "you", "rate_limit_per_min": 60}'
+  -d '{"label": "Cursor - laptop", "owner": "you", "project_tag": "veralogix-smart-mining", "rate_limit_per_min": 60}'
 # -> {"key": "tb-...", ...}  the key is shown once, here, and never again
 
 curl -N -X POST localhost:8000/v1/chat/completions \
@@ -49,6 +49,15 @@ curl -X POST localhost:8000/admin/backend-keys -H "X-Admin-Key: change-me" -H "C
 ```
 
 If one backend key hits a rate limit, the proxy automatically retries the same request against another configured key — the client never sees the failure (a 429/5xx surfaces to the client only once every configured key has been tried, or is already cooling down from a recent failure). Separately, each virtual key has its own per-minute rate limit — one client hitting theirs never affects another client's requests.
+
+Tag virtual keys with a `project_tag` to see usage rolled up per project across everyone's keys — useful once a project has more than one contributor:
+
+```bash
+curl localhost:8000/admin/usage-by-project -H "X-Admin-Key: change-me"
+# -> [{"project_tag": "veralogix-smart-mining", "virtual_keys": 3, "requests": 412, "tokens": 88031, ...}, ...]
+```
+
+This is request/token volume, not a dollar figure — there's no per-model pricing table behind it.
 
 ### Local Ollama
 

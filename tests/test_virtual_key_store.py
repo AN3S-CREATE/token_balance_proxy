@@ -123,3 +123,70 @@ async def test_delete_key_removes_from_cache(tmp_path):
     await store.delete_key(key.id)
 
     assert store.get_by_token(token) is None
+
+
+@pytest.mark.asyncio
+async def test_create_key_with_project_tag(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+
+    key, _ = await store.create_key(
+        label="k", owner="alice", rate_limit_per_min=60, project_tag="veralogix-smart-mining"
+    )
+
+    assert key.project_tag == "veralogix-smart-mining"
+
+
+@pytest.mark.asyncio
+async def test_update_key_can_set_and_clear_project_tag(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, _ = await store.create_key(label="k", owner=None, rate_limit_per_min=60)
+
+    tagged = await store.update_key(key.id, project_tag="northstar")
+    assert tagged.project_tag == "northstar"
+
+    cleared = await store.update_key(key.id, project_tag=None)
+    assert cleared.project_tag is None
+
+
+@pytest.mark.asyncio
+async def test_usage_by_project_tag_rolls_up_across_keys_sharing_a_tag(tmp_path):
+    from tokenbalancer.usage_writer import UsageWriter, VirtualKeyUsageEvent
+
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key_a, _ = await store.create_key(label="a", owner=None, rate_limit_per_min=60, project_tag="geologix")
+    key_b, _ = await store.create_key(label="b", owner=None, rate_limit_per_min=60, project_tag="geologix")
+    key_c, _ = await store.create_key(label="c", owner=None, rate_limit_per_min=60)  # untagged
+
+    writer = UsageWriter(db_path)
+    writer.start()
+    writer.record(VirtualKeyUsageEvent(virtual_key_id=key_a.id, tokens=10))
+    writer.record(VirtualKeyUsageEvent(virtual_key_id=key_b.id, tokens=20))
+    writer.record(VirtualKeyUsageEvent(virtual_key_id=key_c.id, tokens=5))
+    await writer.stop()
+
+    rollup = {row["project_tag"]: row for row in await store.usage_by_project_tag()}
+
+    assert rollup["geologix"]["virtual_keys"] == 2
+    assert rollup["geologix"]["requests"] == 2
+    assert rollup["geologix"]["tokens"] == 30
+    assert rollup["(untagged)"]["virtual_keys"] == 1
+    assert rollup["(untagged)"]["tokens"] == 5
+
+
+@pytest.mark.asyncio
+async def test_usage_by_project_tag_includes_keys_with_zero_usage(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    await store.create_key(label="unused", owner=None, rate_limit_per_min=60, project_tag="dormant-project")
+
+    rollup = {row["project_tag"]: row for row in await store.usage_by_project_tag()}
+
+    assert rollup["dormant-project"]["requests"] == 0
+    assert rollup["dormant-project"]["tokens"] == 0

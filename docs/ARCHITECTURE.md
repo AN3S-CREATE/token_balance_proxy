@@ -52,7 +52,7 @@ A strategy only ever sees candidates already filtered to "available" (not in coo
 
 - `backend_keys` — id, provider, label, api_key (Fernet-encrypted at rest, see encryption.py), base_url, enabled, created_at
 - `backend_key_usage` — backend_key_id, requests, tokens_in, tokens_out, errors, last_used_at (rolled up; raw per-request log optional/NICE)
-- `virtual_keys` — id, key_hash, label, owner, rate_limit_per_min, enabled, created_at
+- `virtual_keys` — id, key_hash, label, owner, project_tag, rate_limit_per_min, enabled, created_at
 - `virtual_key_usage` — virtual_key_id, requests, tokens, last_used_at
 
 WAL mode is enabled at connection time. All writes go through one `asyncio.Queue` consumed by a single background task — this sidesteps SQLite's single-writer limitation without needing an external lock manager.
@@ -74,7 +74,7 @@ An audit of every config-driven piece of state, since it's easy to assume someth
 | Setting | Live via admin API? | Notes |
 |---|---|---|
 | Backend keys (key, base_url, weight, enabled) | Yes | `POST/DELETE /admin/backend-keys` writes straight to SQLite; `list_keys()` has no cache, so changes are visible on the very next request. |
-| Virtual keys (rate limit, label, owner, enabled) | Yes | `PATCH /admin/virtual-keys/{id}` edits in place — the token itself never changes. Before this endpoint existed, the only way to change a client's rate limit was delete-and-recreate, which issues a new token and breaks that client. `enabled: false` is a soft revoke (reversible), unlike `DELETE` (permanent). |
+| Virtual keys (rate limit, label, owner, project_tag, enabled) | Yes | `PATCH /admin/virtual-keys/{id}` edits in place — the token itself never changes. Before this endpoint existed, the only way to change a client's rate limit was delete-and-recreate, which issues a new token and breaks that client. `enabled: false` is a soft revoke (reversible), unlike `DELETE` (permanent). |
 | Selection strategy | Yes, but ephemeral | `PUT /admin/selection-strategy` takes effect on the next key pick. There's no persistence layer for this one string, so a restart reverts to whatever `TOKENBALANCER_SELECTION_STRATEGY` is set to — adding a settings table just for this would be disproportionate to the problem. |
 | Local Ollama (enabled, base_url) | Only pre-seed | `TOKENBALANCER_OLLAMA_*` env vars are consulted once, on first startup against an empty `backend_keys` table. Once seeded, the `ollama-local` row is an ordinary backend key — edit it via the admin API like any other, no restart needed. Editing the env var itself does nothing after that first run (by design, same as `TOKENBALANCER_BACKEND_KEYS_JSON`). |
 | Admin master key, request timeout, log level, host/port | No | Process-level bootstrap config, read once at startup (`pydantic-settings` + `@lru_cache`). Changing these always requires a restart — this is standard 12-factor behavior, not a gap, and isn't worth building a config-watcher for. |

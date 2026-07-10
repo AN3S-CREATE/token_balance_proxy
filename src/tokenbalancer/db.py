@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS virtual_keys (
     key_hash TEXT NOT NULL UNIQUE,
     label TEXT NOT NULL,
     owner TEXT,
+    project_tag TEXT,
     rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -58,6 +59,7 @@ async def init_db(db_path: str) -> None:
         await conn.execute("PRAGMA foreign_keys=ON;")
         await conn.executescript(_SCHEMA)
         await _ensure_column(conn, "backend_keys", "weight", "weight INTEGER NOT NULL DEFAULT 1")
+        await _ensure_column(conn, "virtual_keys", "project_tag", "project_tag TEXT")
         await conn.commit()
 
 
