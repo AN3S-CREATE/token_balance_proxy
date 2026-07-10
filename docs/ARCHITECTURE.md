@@ -38,6 +38,16 @@ Every provider adapter takes a `base_url` and a backend key from config; `OpenAI
 
 **Ollama turned out not to need its own adapter class.** The original plan (see IMPLEMENTATION_ROADMAP.md's Phase 4) was a separate `OllamaAdapter` for "no key, different base URL convention." But Ollama ships its own OpenAI-compatible `/v1/chat/completions` and `/v1/models` endpoints, so from this codebase's perspective it's just another `OpenAICompatibleAdapter` instance — `base_url` pointing at the local Ollama install, `api_key` an unused placeholder string (Ollama's OpenAI-compat layer ignores auth). What Ollama does need, and what actually justified a Phase 4 change, is **request routing**: a backend key with `provider: "ollama"` is kept in a separate candidate pool from every cost-bearing provider, selected only when the client requests a model with the `ollama/<model>` prefix (stripped before forwarding). Without that separation, a typo'd model name could silently round-robin onto whichever pool happened to have a matching id — see `_split_model`/`_filter_by_pool` in `routers/openai_compat.py`.
 
+## Key selection strategy
+
+`KeySelector` owns cooldown filtering and in-flight bookkeeping; the actual "which of these available keys" decision is delegated to a pluggable `SelectionStrategy` (`selection.py`), chosen at startup via `TOKENBALANCER_SELECTION_STRATEGY`:
+
+- `least_loaded` (default) — fewest in-flight requests first, ties broken by least-recently-picked.
+- `round_robin` — strict rotation by recency, ignoring load entirely.
+- `weighted` — random choice weighted by each backend key's `weight` (set via the admin API), for accounts with materially different quotas.
+
+A strategy only ever sees candidates already filtered to "available" (not in cooldown) — it never has to reason about failures or timing itself. An unrecognized strategy name logs a warning and falls back to `least_loaded` rather than failing startup over a config typo.
+
 ## Data model (SQLite, one file: `data/tokenbalancer.db`)
 
 - `backend_keys` — id, provider, label, api_key (Fernet-encrypted at rest, see encryption.py), base_url, enabled, created_at

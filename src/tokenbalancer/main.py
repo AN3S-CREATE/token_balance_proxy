@@ -16,7 +16,7 @@ from tokenbalancer.logging import configure_logging, get_logger
 from tokenbalancer.rate_limiter import RateLimiter
 from tokenbalancer.routers import admin, health, openai_compat
 from tokenbalancer.schemas import ErrorDetail, ErrorResponse
-from tokenbalancer.selection import KeySelector
+from tokenbalancer.selection import KeySelector, resolve_strategy
 from tokenbalancer.usage_writer import UsageWriter
 from tokenbalancer.virtual_key_store import VirtualKeyStore
 
@@ -48,7 +48,7 @@ async def lifespan(app: FastAPI):
     app.state.key_store = key_store
     app.state.virtual_key_store = virtual_key_store
     app.state.usage_writer = usage_writer
-    app.state.key_selector = KeySelector()
+    app.state.key_selector = KeySelector(strategy=resolve_strategy(settings.selection_strategy))
     app.state.rate_limiter = RateLimiter()
 
     configured_keys = await key_store.list_keys()
@@ -58,6 +58,7 @@ async def lifespan(app: FastAPI):
         backend_keys_configured=len(configured_keys),
         backend_key_ids=[k.id for k in configured_keys],
         virtual_keys_configured=len(configured_virtual_keys),
+        selection_strategy=settings.selection_strategy,
     )
 
     yield

@@ -5,7 +5,7 @@ from tokenbalancer.selection import KeySelector
 def _key(key_id: str) -> BackendKey:
     return BackendKey(
         id=key_id, provider="openai", label=key_id, api_key="x", base_url="http://x",
-        enabled=True, created_at="now",
+        enabled=True, weight=1, created_at="now",
     )
 
 

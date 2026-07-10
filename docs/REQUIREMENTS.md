@@ -18,9 +18,9 @@ NICE items are explicitly out of scope for v1 — tracked so we don't accidental
 
 ## SHOULD (v1, can slip to a fast-follow phase)
 
-- Pluggable selection strategies (round-robin, least-loaded, weighted) behind one interface.
+- ~~Pluggable selection strategies (round-robin, least-loaded, weighted) behind one interface.~~ Done — see `selection.SelectionStrategy` and `TOKENBALANCER_SELECTION_STRATEGY`.
 - Config hot-reload for backend/virtual keys without a container restart.
-- Backend key encryption at rest (Fernet, key supplied via env, documented as the one secret that matters).
+- ~~Backend key encryption at rest (Fernet, key supplied via env, documented as the one secret that matters).~~ Done — see `encryption.py`.
 
 ## NICE (explicitly deferred past v1)
 

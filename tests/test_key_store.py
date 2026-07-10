@@ -10,16 +10,18 @@ async def test_create_and_list_keys(tmp_path, fernet):
     await init_db(db_path)
     store = KeyStore(db_path, fernet)
 
-    await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x")
+    await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x", weight=3)
 
     keys = await store.list_keys()
     assert len(keys) == 1
     assert keys[0].id == "k1"
     assert keys[0].api_key == "sk-1"
+    assert keys[0].weight == 3
 
     usage = await store.usage_snapshot()
     assert usage[0]["id"] == "k1"
     assert usage[0]["requests"] == 0
+    assert usage[0]["weight"] == 3
 
 
 @pytest.mark.asyncio

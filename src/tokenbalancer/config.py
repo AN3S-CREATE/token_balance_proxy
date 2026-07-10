@@ -39,6 +39,12 @@ class Settings(BaseSettings):
 
     db_path: str = "data/tokenbalancer.db"
 
+    # One of selection.STRATEGIES: "least_loaded" (default), "round_robin",
+    # or "weighted" (uses each backend key's `weight`, set via the admin API).
+    # An unrecognized value logs a warning and falls back to "least_loaded"
+    # rather than failing startup over a config typo.
+    selection_strategy: str = "least_loaded"
+
     # Encrypts backend_keys.api_key at rest (see encryption.py). If unset, a
     # key is generated and persisted next to the database on first run — set
     # this explicitly for anything beyond local/dev use, since a key file

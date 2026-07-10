@@ -19,6 +19,7 @@ class BackendKey:
     api_key: str
     base_url: str
     enabled: bool
+    weight: int
     created_at: str
 
 
@@ -82,22 +83,26 @@ class KeyStore:
                 label=seed.get("label", seed.get("id", seed["provider"])),
                 api_key=seed["api_key"],
                 base_url=seed["base_url"],
+                weight=seed.get("weight", 1),
             )
 
-    async def create_key(self, *, key_id: str, provider: str, label: str, api_key: str, base_url: str) -> BackendKey:
+    async def create_key(
+        self, *, key_id: str, provider: str, label: str, api_key: str, base_url: str, weight: int = 1
+    ) -> BackendKey:
         conn = await get_connection(self._db_path)
         try:
             await conn.execute(
                 """
-                INSERT INTO backend_keys (id, provider, label, api_key, base_url, enabled)
-                VALUES (?, ?, ?, ?, ?, 1)
+                INSERT INTO backend_keys (id, provider, label, api_key, base_url, weight, enabled)
+                VALUES (?, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT(id) DO UPDATE SET
                     provider = excluded.provider,
                     label = excluded.label,
                     api_key = excluded.api_key,
-                    base_url = excluded.base_url
+                    base_url = excluded.base_url,
+                    weight = excluded.weight
                 """,
-                (key_id, provider, label, self._encrypt(api_key), base_url),
+                (key_id, provider, label, self._encrypt(api_key), base_url, weight),
             )
             await conn.execute(
                 "INSERT OR IGNORE INTO backend_key_usage (backend_key_id) VALUES (?)", (key_id,)
@@ -143,7 +148,7 @@ class KeyStore:
         try:
             rows = await conn.execute_fetchall(
                 """
-                SELECT bk.id, bk.provider, bk.label, bk.enabled,
+                SELECT bk.id, bk.provider, bk.label, bk.enabled, bk.weight,
                        u.requests, u.tokens_in, u.tokens_out, u.errors, u.last_used_at
                 FROM backend_keys bk
                 LEFT JOIN backend_key_usage u ON u.backend_key_id = bk.id
@@ -162,5 +167,6 @@ class KeyStore:
             api_key=self._decrypt(row["api_key"]),
             base_url=row["base_url"],
             enabled=bool(row["enabled"]),
+            weight=row["weight"],
             created_at=row["created_at"],
         )
