@@ -1,0 +1,24 @@
+services:
+  proxy:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+    environment:
+      - PYTHONPATH=/app/src
+    extra_hosts:
+      # Lets the container reach services on the host (e.g. locally-running
+      # Ollama, or a backend under test) via host.docker.internal on Linux too.
+      - "host.docker.internal:host-gateway"
+    command: ["uvicorn", "tokenbalancer.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/src"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      start_period: 5s
+      retries: 3

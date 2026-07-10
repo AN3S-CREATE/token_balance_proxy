@@ -1,0 +1,66 @@
+import pytest
+
+from tokenbalancer.db import init_db
+from tokenbalancer.virtual_key_store import VirtualKeyStore
+
+
+@pytest.mark.asyncio
+async def test_create_key_returns_plaintext_once_and_hashes_at_rest(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+
+    key, token = await store.create_key(label="test client", owner="george", rate_limit_per_min=60)
+
+    assert token.startswith("tb-")
+    assert key.key_hash != token
+    keys = await store.list_keys()
+    assert all(token not in repr(k) for k in keys)
+
+
+@pytest.mark.asyncio
+async def test_get_by_token_uses_in_memory_cache(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, token = await store.create_key(label="test client", owner=None, rate_limit_per_min=60)
+
+    found = store.get_by_token(token)
+
+    assert found is not None
+    assert found.id == key.id
+
+
+@pytest.mark.asyncio
+async def test_get_by_token_rejects_wrong_token(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    await store.create_key(label="test client", owner=None, rate_limit_per_min=60)
+
+    assert store.get_by_token("tb-not-a-real-token") is None
+
+
+@pytest.mark.asyncio
+async def test_load_cache_populates_from_db(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    writer_store = VirtualKeyStore(db_path)
+    _, token = await writer_store.create_key(label="test client", owner=None, rate_limit_per_min=60)
+
+    reader_store = VirtualKeyStore(db_path)
+    assert reader_store.get_by_token(token) is None  # cache not loaded yet
+    await reader_store.load_cache()
+    assert reader_store.get_by_token(token) is not None
+
+
+@pytest.mark.asyncio
+async def test_delete_key_removes_from_cache(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, token = await store.create_key(label="test client", owner=None, rate_limit_per_min=60)
+
+    await store.delete_key(key.id)
+
+    assert store.get_by_token(token) is None
