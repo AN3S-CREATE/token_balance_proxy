@@ -4,16 +4,19 @@ from contextlib import asynccontextmanager
 
 import httpx
 import structlog
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from tokenbalancer.config import get_settings
 from tokenbalancer.db import init_db
 from tokenbalancer.key_store import KeyStore
 from tokenbalancer.logging import configure_logging, get_logger
+from tokenbalancer.rate_limiter import RateLimiter
 from tokenbalancer.routers import admin, health, openai_compat
+from tokenbalancer.schemas import ErrorDetail, ErrorResponse
 from tokenbalancer.selection import KeySelector
 from tokenbalancer.usage_writer import UsageWriter
+from tokenbalancer.virtual_key_store import VirtualKeyStore
 
 logger = get_logger(__name__)
 
@@ -28,6 +31,9 @@ async def lifespan(app: FastAPI):
     key_store = KeyStore(settings.db_path)
     await key_store.seed_from_settings(settings)
 
+    virtual_key_store = VirtualKeyStore(settings.db_path)
+    await virtual_key_store.load_cache()
+
     usage_writer = UsageWriter(settings.db_path)
     usage_writer.start()
 
@@ -35,14 +41,18 @@ async def lifespan(app: FastAPI):
 
     app.state.http_client = http_client
     app.state.key_store = key_store
+    app.state.virtual_key_store = virtual_key_store
     app.state.usage_writer = usage_writer
     app.state.key_selector = KeySelector()
+    app.state.rate_limiter = RateLimiter()
 
     configured_keys = await key_store.list_keys()
+    configured_virtual_keys = await virtual_key_store.list_keys()
     logger.info(
         "startup",
         backend_keys_configured=len(configured_keys),
         backend_key_ids=[k.id for k in configured_keys],
+        virtual_keys_configured=len(configured_virtual_keys),
     )
 
     yield
@@ -78,6 +88,35 @@ def create_app() -> FastAPI:
                 duration_ms=duration_ms,
             )
             return response
+
+    @app.exception_handler(HTTPException)
+    async def http_exception_handler(request: Request, exc: HTTPException):
+        """Auth/rate-limit failures (401/429) raised via HTTPException still need the
+        same OpenAI-shaped envelope as everything else — FastAPI's default is
+        {"detail": ...}, which would break clients expecting a drop-in-compatible API."""
+        request_id = getattr(request.state, "request_id", "unknown")
+        retry_after = None
+        if exc.headers and "Retry-After" in exc.headers:
+            try:
+                retry_after = int(exc.headers["Retry-After"])
+            except ValueError:
+                retry_after = None
+
+        if exc.status_code == 401:
+            error_type = "authentication_error"
+        elif exc.status_code == 429:
+            error_type = "rate_limit_error"
+        else:
+            error_type = "invalid_request_error"
+
+        body = ErrorResponse(
+            error=ErrorDetail(message=str(exc.detail), type=error_type, retry_after=retry_after)
+        )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content=body.model_dump(exclude_none=True),
+            headers={"X-Request-ID": request_id},
+        )
 
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception):

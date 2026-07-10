@@ -4,7 +4,7 @@ A local-first, self-hosted, Dockerized API proxy. Multiple users, agents, or IDE
 
 OpenAI-compatible: point any OpenAI SDK client (Cursor, agents, scripts) at this proxy's `base_url` and it just works.
 
-**Status**: Phase 2 — multiple backend keys, automatic failover, and usage tracking. See `docs/IMPLEMENTATION_ROADMAP.md` for what's next (virtual client keys, local Ollama).
+**Status**: Phase 3 — virtual client keys, real auth, and per-client rate limiting, on top of Phase 2's multi-key failover. See `docs/IMPLEMENTATION_ROADMAP.md` for what's next (local Ollama).
 
 ## Quickstart
 
@@ -25,11 +25,15 @@ curl localhost:8000/health
 # {"status": "ok"}
 ```
 
-Point any OpenAI-compatible client at it. From Cursor: set the OpenAI base URL to `http://localhost:8000/v1` and use any bearer token (virtual-key issuance lands in Phase 3; for now any bearer token is accepted).
+Issue a virtual key for each user/agent/IDE window, then point them at the proxy with it. From Cursor: set the OpenAI base URL to `http://localhost:8000/v1` and use the issued key as the bearer token.
 
 ```bash
+curl -X POST localhost:8000/admin/virtual-keys -H "X-Admin-Key: change-me" -H "Content-Type: application/json" \
+  -d '{"label": "Cursor - laptop", "owner": "you", "rate_limit_per_min": 60}'
+# -> {"key": "tb-...", ...}  the key is shown once, here, and never again
+
 curl -N -X POST localhost:8000/v1/chat/completions \
-  -H "Authorization: Bearer anything-for-now" \
+  -H "Authorization: Bearer tb-..." \
   -H "Content-Type: application/json" \
   -d '{"model": "gpt-4o-mini", "messages": [{"role": "user", "content": "Say hi in 5 words"}], "stream": true}'
 ```
@@ -38,12 +42,13 @@ Manage backend keys and watch usage live through the admin API (`X-Admin-Key` fr
 
 ```bash
 curl localhost:8000/admin/backend-keys/usage -H "X-Admin-Key: change-me"
+curl localhost:8000/admin/virtual-keys -H "X-Admin-Key: change-me"
 
 curl -X POST localhost:8000/admin/backend-keys -H "X-Admin-Key: change-me" -H "Content-Type: application/json" \
   -d '{"provider": "openai", "label": "second account", "api_key": "sk-...", "base_url": "https://api.openai.com/v1"}'
 ```
 
-If one backend key hits a rate limit, the proxy automatically retries the same request against another configured key — the client never sees the failure (a 429/5xx surfaces to the client only once every configured key has been tried, or is already cooling down from a recent failure).
+If one backend key hits a rate limit, the proxy automatically retries the same request against another configured key — the client never sees the failure (a 429/5xx surfaces to the client only once every configured key has been tried, or is already cooling down from a recent failure). Separately, each virtual key has its own per-minute rate limit — one client hitting theirs never affects another client's requests.
 
 ## Docs
 

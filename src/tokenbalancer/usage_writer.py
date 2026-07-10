@@ -10,15 +10,25 @@ _SENTINEL = None
 
 
 @dataclass
-class UsageEvent:
+class BackendUsageEvent:
     backend_key_id: str
     success: bool
     tokens_in: int | None = None
     tokens_out: int | None = None
 
 
+@dataclass
+class VirtualKeyUsageEvent:
+    virtual_key_id: str
+    tokens: int | None = None
+
+
+# Kept as an alias: this is the name existing call sites already import.
+UsageEvent = BackendUsageEvent
+
+
 class UsageWriter:
-    """Single background writer for all usage accounting.
+    """Single background writer for all usage accounting (backend keys and virtual keys alike).
 
     record() is synchronous and never awaited on the request path — it just
     drops an event on a queue. If the DB is locked or the disk is full, the
@@ -39,7 +49,7 @@ class UsageWriter:
         if self._task:
             await self._task
 
-    def record(self, event: UsageEvent) -> None:
+    def record(self, event: BackendUsageEvent | VirtualKeyUsageEvent) -> None:
         self._queue.put_nowait(event)
 
     async def _run(self) -> None:
@@ -50,15 +60,18 @@ class UsageWriter:
                 if event is _SENTINEL:
                     break
                 try:
-                    await self._write(conn, event)
+                    if isinstance(event, BackendUsageEvent):
+                        await self._write_backend(conn, event)
+                    else:
+                        await self._write_virtual(conn, event)
                     await conn.commit()
                 except Exception:
-                    logger.exception("usage_write_failed", backend_key_id=event.backend_key_id)
+                    logger.exception("usage_write_failed", usage_event=repr(event))
         finally:
             await conn.close()
 
     @staticmethod
-    async def _write(conn, event: UsageEvent) -> None:
+    async def _write_backend(conn, event: BackendUsageEvent) -> None:
         await conn.execute(
             """
             INSERT INTO backend_key_usage (backend_key_id, requests, tokens_in, tokens_out, errors, last_used_at)
@@ -76,4 +89,18 @@ class UsageWriter:
                 event.tokens_out or 0,
                 0 if event.success else 1,
             ),
+        )
+
+    @staticmethod
+    async def _write_virtual(conn, event: VirtualKeyUsageEvent) -> None:
+        await conn.execute(
+            """
+            INSERT INTO virtual_key_usage (virtual_key_id, requests, tokens, last_used_at)
+            VALUES (?, 1, ?, datetime('now'))
+            ON CONFLICT(virtual_key_id) DO UPDATE SET
+                requests = requests + 1,
+                tokens = tokens + excluded.tokens,
+                last_used_at = excluded.last_used_at
+            """,
+            (event.virtual_key_id, event.tokens or 0),
         )

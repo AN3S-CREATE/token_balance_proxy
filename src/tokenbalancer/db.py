@@ -21,6 +21,23 @@ CREATE TABLE IF NOT EXISTS backend_key_usage (
     errors INTEGER NOT NULL DEFAULT 0,
     last_used_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS virtual_keys (
+    id TEXT PRIMARY KEY,
+    key_hash TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    owner TEXT,
+    rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS virtual_key_usage (
+    virtual_key_id TEXT PRIMARY KEY REFERENCES virtual_keys(id) ON DELETE CASCADE,
+    requests INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT
+);
 """
 
 

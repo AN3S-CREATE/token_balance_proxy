@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from tokenbalancer.config import get_settings
 from tokenbalancer.key_store import BackendKey, KeyStore
+from tokenbalancer.virtual_key_store import VirtualKeyStore
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -71,3 +72,45 @@ async def delete_backend_key(request: Request, key_id: str) -> dict:
 async def backend_keys_usage(request: Request) -> list[dict]:
     key_store: KeyStore = request.app.state.key_store
     return await key_store.usage_snapshot()
+
+
+class VirtualKeyCreate(BaseModel):
+    label: str
+    owner: str | None = None
+    rate_limit_per_min: int = 60
+
+
+class VirtualKeyCreated(BaseModel):
+    id: str
+    key: str
+    label: str
+    owner: str | None
+    rate_limit_per_min: int
+    enabled: bool
+    created_at: str
+
+
+@router.post("/virtual-keys", dependencies=[Depends(require_admin_key)])
+async def create_virtual_key(request: Request, body: VirtualKeyCreate) -> VirtualKeyCreated:
+    """The returned `key` is shown once, here, and never again — only its hash is stored."""
+    store: VirtualKeyStore = request.app.state.virtual_key_store
+    key, token = await store.create_key(
+        label=body.label, owner=body.owner, rate_limit_per_min=body.rate_limit_per_min
+    )
+    return VirtualKeyCreated(
+        id=key.id, key=token, label=key.label, owner=key.owner,
+        rate_limit_per_min=key.rate_limit_per_min, enabled=key.enabled, created_at=key.created_at,
+    )
+
+
+@router.get("/virtual-keys", dependencies=[Depends(require_admin_key)])
+async def list_virtual_keys(request: Request) -> list[dict]:
+    store: VirtualKeyStore = request.app.state.virtual_key_store
+    return await store.usage_snapshot()
+
+
+@router.delete("/virtual-keys/{key_id}", dependencies=[Depends(require_admin_key)])
+async def delete_virtual_key(request: Request, key_id: str) -> dict:
+    store: VirtualKeyStore = request.app.state.virtual_key_store
+    await store.delete_key(key_id)
+    return {"deleted": key_id}

@@ -4,7 +4,7 @@ Base URL (local): `http://localhost:8000`
 
 ## Client-facing (OpenAI-compatible)
 
-Authenticate with `Authorization: Bearer <virtual-key>`.
+Authenticate with `Authorization: Bearer <virtual-key>` (issued via `POST /admin/virtual-keys` below). A missing/invalid/revoked key returns `401` (`type: "authentication_error"`); exceeding that key's own per-minute rate limit returns `429` (`type: "rate_limit_error"`, `retry_after` populated) before the request ever reaches a backend key.
 
 ### `GET /health`
 No auth. Returns 200 with `{"status": "ok"}` once the app is ready to serve.
@@ -39,7 +39,7 @@ Live since Phase 2:
 - `DELETE /admin/backend-keys/{id}` — revoke.
 - `GET /admin/backend-keys/usage` — the usage dashboard: per-key requests/tokens/errors/last_used.
 
-Land in Phase 3:
-- `POST /admin/virtual-keys` — issue a virtual key (returned once, in plaintext, at creation only).
-- `GET /admin/virtual-keys` — list virtual keys (hash/metadata only).
-- `DELETE /admin/virtual-keys/{id}` — revoke.
+Live since Phase 3:
+- `POST /admin/virtual-keys` — issue a virtual key (`label`, optional `owner`, optional `rate_limit_per_min` default 60). The plaintext `key` is returned once, in this response, and never again — only its SHA-256 hash is stored.
+- `GET /admin/virtual-keys` — list virtual keys with usage: id/label/owner/rate_limit_per_min/enabled/created_at plus requests/tokens/last_used_at. Never includes the key itself.
+- `DELETE /admin/virtual-keys/{id}` — revoke immediately (removed from both SQLite and the in-memory auth cache).
