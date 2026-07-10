@@ -72,6 +72,25 @@ async def test_update_key_changes_metadata_and_refreshes_cache(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_update_key_can_explicitly_clear_owner_to_none(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, _ = await store.create_key(label="k", owner="alice", rate_limit_per_min=60)
+
+    # owner=None must clear the field, not be treated as "leave unchanged" —
+    # that's the whole reason update_key uses an _UNSET sentinel default
+    # instead of None.
+    cleared = await store.update_key(key.id, owner=None)
+    assert cleared.owner is None
+
+    # omitting owner entirely (not passing it at all) must leave it as-is
+    unchanged = await store.update_key(key.id, label="new label")
+    assert unchanged.owner is None  # still cleared from the previous call
+    assert unchanged.label == "new label"
+
+
+@pytest.mark.asyncio
 async def test_update_key_can_disable_without_changing_token(tmp_path):
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)

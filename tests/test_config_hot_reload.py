@@ -91,6 +91,31 @@ async def test_virtual_key_disable_is_a_reversible_soft_revoke():
 
 
 @pytest.mark.asyncio
+async def test_virtual_key_patch_distinguishes_omitted_from_explicit_null():
+    app = create_app()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        async with app.router.lifespan_context(app):
+            created = await client.post(
+                "/admin/virtual-keys", headers=ADMIN_HEADERS,
+                json={"label": "k", "owner": "alice"},
+            )
+            key_id = created.json()["id"]
+
+            # omitting "owner" from the body must leave it untouched
+            after_unrelated_update = await client.patch(
+                f"/admin/virtual-keys/{key_id}", headers=ADMIN_HEADERS, json={"label": "renamed"}
+            )
+            assert after_unrelated_update.json()["owner"] == "alice"
+
+            # sending "owner": null must actually clear it
+            after_explicit_null = await client.patch(
+                f"/admin/virtual-keys/{key_id}", headers=ADMIN_HEADERS, json={"owner": None}
+            )
+            assert after_explicit_null.json()["owner"] is None
+
+
+@pytest.mark.asyncio
 async def test_virtual_key_update_returns_404_for_unknown_id():
     app = create_app()
     transport = httpx.ASGITransport(app=app)

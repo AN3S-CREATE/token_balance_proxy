@@ -163,10 +163,10 @@ async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpda
     `enabled: false` is a soft revoke: unlike DELETE, it can be undone without
     the client needing a new key."""
     store: VirtualKeyStore = request.app.state.virtual_key_store
-    updated = await store.update_key(
-        key_id, label=body.label, owner=body.owner,
-        rate_limit_per_min=body.rate_limit_per_min, enabled=body.enabled,
-    )
+    # exclude_unset (not exclude_none): a field explicitly sent as `null` — e.g.
+    # {"owner": null} to clear it — must still reach update_key as None, not be
+    # dropped. Only fields absent from the request body are omitted here.
+    updated = await store.update_key(key_id, **body.model_dump(exclude_unset=True))
     if updated is None:
         raise HTTPException(status_code=404, detail=f"virtual key '{key_id}' not found")
     return VirtualKeyPublic(
