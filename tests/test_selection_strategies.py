@@ -98,3 +98,19 @@ def test_key_selector_uses_injected_strategy():
     # picks whichever sorts first; the point is it doesn't avoid "a" for load.
     chosen = selector.pick([a, b])
     assert chosen.id in {"a", "b"}
+
+
+def test_key_selector_set_strategy_swaps_behavior_live():
+    selector = KeySelector(strategy=LeastLoadedStrategy())
+    assert selector.strategy_name == "least_loaded"
+    a, b = _key("a"), _key("b")
+    selector.start_request("a")
+
+    # least_loaded avoids "a" (it's busier)
+    assert selector.pick([a, b]).id == "b"
+
+    selector.set_strategy(RoundRobinStrategy())
+    assert selector.strategy_name == "round_robin"
+    # both untouched by last_picked_seq so far except "b" — round robin now
+    # picks by recency, not load, so "a" (never picked) wins over "b" (just picked)
+    assert selector.pick([a, b]).id == "a"

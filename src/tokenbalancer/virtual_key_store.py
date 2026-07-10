@@ -85,6 +85,45 @@ class VirtualKeyStore:
     async def list_keys(self) -> list[VirtualKey]:
         return await self._list_from_db()
 
+    async def update_key(
+        self,
+        key_id: str,
+        *,
+        label: str | None = None,
+        owner: str | None = None,
+        rate_limit_per_min: int | None = None,
+        enabled: bool | None = None,
+    ) -> VirtualKey | None:
+        """Edit an existing key's metadata/limits/enabled state in place — the token
+        itself never changes. This is the actual hot-reload path for virtual keys:
+        before this, the only way to change a client's rate limit was to delete and
+        recreate the key, which issues a new token and breaks that client.
+        Only fields explicitly passed (non-None) are changed; None means "leave as-is".
+        """
+        existing = await self._get_from_db(key_id)
+        if existing is None:
+            return None
+
+        new_label = existing.label if label is None else label
+        new_owner = existing.owner if owner is None else owner
+        new_rate_limit = existing.rate_limit_per_min if rate_limit_per_min is None else rate_limit_per_min
+        new_enabled = existing.enabled if enabled is None else enabled
+
+        conn = await get_connection(self._db_path)
+        try:
+            await conn.execute(
+                "UPDATE virtual_keys SET label = ?, owner = ?, rate_limit_per_min = ?, enabled = ? WHERE id = ?",
+                (new_label, new_owner, new_rate_limit, 1 if new_enabled else 0, key_id),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        updated = await self._get_from_db(key_id)
+        assert updated is not None
+        self._cache[updated.key_hash] = updated  # hash is unchanged; refresh the cached metadata
+        return updated
+
     async def delete_key(self, key_id: str) -> None:
         conn = await get_connection(self._db_path)
         try:

@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from tokenbalancer.config import get_settings
 from tokenbalancer.key_store import BackendKey, KeyStore
+from tokenbalancer.selection import STRATEGIES, KeySelector
 from tokenbalancer.virtual_key_store import VirtualKeyStore
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -77,6 +78,32 @@ async def backend_keys_usage(request: Request) -> list[dict]:
     return await key_store.usage_snapshot()
 
 
+class SelectionStrategyUpdate(BaseModel):
+    strategy: str
+
+
+@router.get("/selection-strategy", dependencies=[Depends(require_admin_key)])
+async def get_selection_strategy(request: Request) -> dict:
+    selector: KeySelector = request.app.state.key_selector
+    return {"strategy": selector.strategy_name}
+
+
+@router.put("/selection-strategy", dependencies=[Depends(require_admin_key)])
+async def set_selection_strategy(request: Request, body: SelectionStrategyUpdate) -> dict:
+    """Changes take effect on the very next key selection — no restart needed.
+    This is process-local only: it does not persist, so a restart reverts to
+    whatever TOKENBALANCER_SELECTION_STRATEGY is set to (see ARCHITECTURE.md)."""
+    strategy_cls = STRATEGIES.get(body.strategy)
+    if strategy_cls is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"unknown strategy '{body.strategy}', must be one of {sorted(STRATEGIES)}",
+        )
+    selector: KeySelector = request.app.state.key_selector
+    selector.set_strategy(strategy_cls())
+    return {"strategy": body.strategy}
+
+
 class VirtualKeyCreate(BaseModel):
     label: str
     owner: str | None = None
@@ -110,6 +137,42 @@ async def create_virtual_key(request: Request, body: VirtualKeyCreate) -> Virtua
 async def list_virtual_keys(request: Request) -> list[dict]:
     store: VirtualKeyStore = request.app.state.virtual_key_store
     return await store.usage_snapshot()
+
+
+class VirtualKeyUpdate(BaseModel):
+    label: str | None = None
+    owner: str | None = None
+    rate_limit_per_min: int | None = None
+    enabled: bool | None = None
+
+
+class VirtualKeyPublic(BaseModel):
+    id: str
+    label: str
+    owner: str | None
+    rate_limit_per_min: int
+    enabled: bool
+    created_at: str
+
+
+@router.patch("/virtual-keys/{key_id}", dependencies=[Depends(require_admin_key)])
+async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpdate) -> VirtualKeyPublic:
+    """Edits label/owner/rate limit/enabled in place — the token itself never
+    changes, and the change takes effect on the client's very next request
+    (the in-memory auth cache is refreshed as part of this call). Setting
+    `enabled: false` is a soft revoke: unlike DELETE, it can be undone without
+    the client needing a new key."""
+    store: VirtualKeyStore = request.app.state.virtual_key_store
+    updated = await store.update_key(
+        key_id, label=body.label, owner=body.owner,
+        rate_limit_per_min=body.rate_limit_per_min, enabled=body.enabled,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail=f"virtual key '{key_id}' not found")
+    return VirtualKeyPublic(
+        id=updated.id, label=updated.label, owner=updated.owner,
+        rate_limit_per_min=updated.rate_limit_per_min, enabled=updated.enabled, created_at=updated.created_at,
+    )
 
 
 @router.delete("/virtual-keys/{key_id}", dependencies=[Depends(require_admin_key)])
