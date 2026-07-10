@@ -1,6 +1,5 @@
 from functools import lru_cache
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,6 +26,14 @@ class Settings(BaseSettings):
     backend_base_url: str = "https://api.openai.com/v1"
 
     request_timeout_seconds: float = 60.0
+
+    # Local Ollama is seeded automatically (as a zero-cost, keyless backend
+    # key) on first run, same as the other seed options above. Ollama ships
+    # its own OpenAI-compatible /v1 endpoint, so it needs no separate adapter
+    # — just another OpenAICompatibleAdapter instance, routed to by the
+    # "ollama/<model>" prefix (see routers/openai_compat.py).
+    ollama_enabled: bool = True
+    ollama_base_url: str = "http://host.docker.internal:11434/v1"
 
     admin_master_key: str | None = None
 

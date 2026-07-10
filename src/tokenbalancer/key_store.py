@@ -50,6 +50,17 @@ class KeyStore:
                 }
             ]
 
+        if settings.ollama_enabled:
+            seeds.append(
+                {
+                    "id": "ollama-local",
+                    "provider": "ollama",
+                    "label": "Local Ollama",
+                    "api_key": "not-required",
+                    "base_url": settings.ollama_base_url,
+                }
+            )
+
         for seed in seeds:
             await self.create_key(
                 key_id=seed.get("id") or str(uuid.uuid4()),

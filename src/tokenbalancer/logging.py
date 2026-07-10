@@ -4,7 +4,19 @@ import re
 import structlog
 
 _SENSITIVE_KEY_PATTERN = re.compile(r"(key|token|secret|authorization|password)", re.IGNORECASE)
+# Identifiers like "backend_key_id" match the pattern above (they contain "key")
+# but are not secrets — they're exactly what you need in an error log to tell
+# which backend key failed. Excluding these suffixes was a real gap: every
+# "backend_key_id" in a failover warning had been silently redacted since the
+# field was introduced, hiding the one piece of information those logs exist for.
+_SAFE_ID_SUFFIXES = ("_id", "_ids", "_configured", "_enabled", "_count")
 _REDACTED = "***redacted***"
+
+
+def _is_sensitive_field(field_name: str) -> bool:
+    if not _SENSITIVE_KEY_PATTERN.search(field_name):
+        return False
+    return not field_name.lower().endswith(_SAFE_ID_SUFFIXES)
 
 
 def _redact(value, field_name=None):
@@ -12,7 +24,7 @@ def _redact(value, field_name=None):
         return {k: _redact(v, k) for k, v in value.items()}
     if isinstance(value, list):
         return [_redact(v, field_name) for v in value]
-    if isinstance(value, str) and field_name and _SENSITIVE_KEY_PATTERN.search(field_name):
+    if isinstance(value, str) and field_name and _is_sensitive_field(field_name):
         return _REDACTED
     return value
 

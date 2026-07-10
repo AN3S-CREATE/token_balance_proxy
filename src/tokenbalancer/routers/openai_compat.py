@@ -17,6 +17,24 @@ logger = get_logger(__name__)
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 MAX_ATTEMPTS_CAP = 5
+OLLAMA_PREFIX = "ollama/"
+
+
+def _split_model(model: str) -> tuple[bool, str]:
+    """"ollama/llama3" -> (True, "llama3"); anything else -> (False, model unchanged).
+
+    Ollama keys and cost-bearing provider keys are kept in separate pools —
+    without the prefix, a typo'd model name could silently round-robin onto
+    whichever pool happens to have a matching id, which is exactly the kind
+    of surprise a proxy like this should never produce.
+    """
+    if model.startswith(OLLAMA_PREFIX):
+        return True, model[len(OLLAMA_PREFIX):]
+    return False, model
+
+
+def _filter_by_pool(keys: list[BackendKey], want_ollama: bool) -> list[BackendKey]:
+    return [k for k in keys if (k.provider == "ollama") == want_ollama]
 
 
 async def resolve_virtual_key(request: Request, authorization: str | None = Header(default=None)) -> VirtualKey:
@@ -57,9 +75,14 @@ def _error_response(error: UpstreamError, request_id: str) -> JSONResponse:
     )
 
 
-def _no_keys_error() -> UpstreamError:
+def _no_keys_error(*, is_ollama: bool = False) -> UpstreamError:
+    message = (
+        "no local Ollama backend enabled — check TOKENBALANCER_OLLAMA_ENABLED/OLLAMA_BASE_URL"
+        if is_ollama
+        else "no backend keys configured — add one via the admin API or TOKENBALANCER_BACKEND_API_KEY"
+    )
     return UpstreamError(
-        "no backend keys configured — add one via the admin API or TOKENBALANCER_BACKEND_API_KEY",
+        message,
         status_code=503,
         error_type="no_keys_available",
         code="no_backend_keys",
@@ -92,8 +115,12 @@ async def list_models(request: Request, _vkey: VirtualKey = Depends(resolve_virt
     for key in keys:
         try:
             for model in await _adapter_for(key, client).list_models():
-                if model.get("id") not in seen_ids:
-                    seen_ids.add(model.get("id"))
+                model_id = model.get("id")
+                if key.provider == "ollama" and model_id is not None:
+                    model = {**model, "id": f"{OLLAMA_PREFIX}{model_id}"}
+                    model_id = model["id"]
+                if model_id not in seen_ids:
+                    seen_ids.add(model_id)
                     models.append(model)
         except UpstreamError as exc:
             logger.warning(
@@ -112,11 +139,15 @@ async def chat_completions(
     selector: KeySelector = request.app.state.key_selector
     usage_writer: UsageWriter = request.app.state.usage_writer
     request_id = request.state.request_id
-    payload = body.model_dump(exclude_none=True)
 
-    candidates = await key_store.list_keys(enabled_only=True)
+    is_ollama, upstream_model = _split_model(body.model)
+    payload = body.model_dump(exclude_none=True)
+    payload["model"] = upstream_model
+
+    all_keys = await key_store.list_keys(enabled_only=True)
+    candidates = _filter_by_pool(all_keys, want_ollama=is_ollama)
     if not candidates:
-        return _error_response(_no_keys_error(), request_id)
+        return _error_response(_no_keys_error(is_ollama=is_ollama), request_id)
 
     max_attempts = min(len(candidates), MAX_ATTEMPTS_CAP)
 

@@ -4,7 +4,7 @@ A local-first, self-hosted, Dockerized API proxy. Multiple users, agents, or IDE
 
 OpenAI-compatible: point any OpenAI SDK client (Cursor, agents, scripts) at this proxy's `base_url` and it just works.
 
-**Status**: Phase 3 — virtual client keys, real auth, and per-client rate limiting, on top of Phase 2's multi-key failover. See `docs/IMPLEMENTATION_ROADMAP.md` for what's next (local Ollama).
+**Status**: Phase 4 (v1 complete) — local Ollama integration on top of Phases 1-3 (multi-key failover, virtual client keys, per-client rate limiting). See `docs/IMPLEMENTATION_ROADMAP.md` for the post-v1 backlog.
 
 ## Quickstart
 
@@ -49,6 +49,20 @@ curl -X POST localhost:8000/admin/backend-keys -H "X-Admin-Key: change-me" -H "C
 ```
 
 If one backend key hits a rate limit, the proxy automatically retries the same request against another configured key — the client never sees the failure (a 429/5xx surfaces to the client only once every configured key has been tried, or is already cooling down from a recent failure). Separately, each virtual key has its own per-minute rate limit — one client hitting theirs never affects another client's requests.
+
+### Local Ollama
+
+If you have [Ollama](https://ollama.com) running on your host machine, it's already wired up — a zero-cost, keyless backend key is seeded automatically (`TOKENBALANCER_OLLAMA_ENABLED=true` by default). Route to it with the `ollama/` prefix:
+
+```bash
+curl -X POST localhost:8000/v1/chat/completions \
+  -H "Authorization: Bearer tb-..." -H "Content-Type: application/json" \
+  -d '{"model": "ollama/llama3", "messages": [{"role": "user", "content": "hi"}]}'
+```
+
+Ollama keys and cost-bearing provider keys are always kept in separate pools — a request for `ollama/llama3` only ever considers Ollama backend keys, never accidentally falls back to a paid one (or vice versa). The usage dashboard (`/admin/backend-keys/usage`) shows the Ollama key's request count right alongside your paid keys, so the cost-bearing vs. zero-cost split is visible at a glance.
+
+If you already had backend keys configured before upgrading, the Ollama auto-seed won't retroactively add itself (seeding only ever runs once, against an empty table) — add it yourself: `curl -X POST localhost:8000/admin/backend-keys -H "X-Admin-Key: ..." -d '{"provider": "ollama", "label": "Local Ollama", "api_key": "not-required", "base_url": "http://host.docker.internal:11434/v1"}'`.
 
 ## Docs
 

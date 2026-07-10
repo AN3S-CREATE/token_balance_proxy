@@ -35,7 +35,7 @@ Follow these phases strictly. Each phase ends with a working, demoable vertical 
 
 ## Phase 4 — Local Ollama integration + polish
 
-- `OllamaAdapter`: model routing via `ollama/<model>` prefix (or a configured local-model allowlist), zero-cost, no key required, still participates in `/v1/models`.
+- Local Ollama as a backend key with `provider: "ollama"`, auto-seeded on first run (zero-cost, no key required). Reuses `OpenAICompatibleAdapter` rather than a separate adapter class, since Ollama's own `/v1` endpoint already speaks the same wire format — see ARCHITECTURE.md. Model routing via the `ollama/<model>` prefix, stripped before forwarding; Ollama keys and cost-bearing keys are never in the same candidate pool. Still participates in `/v1/models` (ids prefixed with `ollama/`).
 - Graceful degradation: DB locked/disk full doesn't take down request serving (writes fail closed, logged).
 - Docs polish: top-level README quickstart gets a real "clone, copy `.env.example`, `docker compose up`, create a virtual key, point Cursor at it" walkthrough that a future-you can follow cold.
 - **Demo**: a single proxy instance serving OpenAI, Groq, and local Ollama models side by side through one `base_url`, with the usage dashboard showing cost-bearing vs. zero-cost traffic split.

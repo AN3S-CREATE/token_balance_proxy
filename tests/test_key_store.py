@@ -44,7 +44,8 @@ async def test_seed_from_settings_only_seeds_once(tmp_path):
     # _env_file=None: don't let a developer's real .env (which may itself define
     # backend keys) leak into this test — it must be hermetic regardless of cwd state.
     settings = Settings(
-        _env_file=None, backend_api_key="sk-legacy", backend_base_url="http://legacy", db_path=db_path
+        _env_file=None, backend_api_key="sk-legacy", backend_base_url="http://legacy",
+        ollama_enabled=False, db_path=db_path,
     )
 
     await store.seed_from_settings(settings)
@@ -54,3 +55,19 @@ async def test_seed_from_settings_only_seeds_once(tmp_path):
     assert len(keys) == 1
     assert keys[0].id == "default"
     assert keys[0].api_key == "sk-legacy"
+
+
+@pytest.mark.asyncio
+async def test_seed_from_settings_adds_ollama_by_default(tmp_path):
+    from tokenbalancer.config import Settings
+
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = KeyStore(db_path)
+    settings = Settings(_env_file=None, backend_api_key="sk-legacy", db_path=db_path)
+
+    await store.seed_from_settings(settings)
+
+    keys = {k.id: k for k in await store.list_keys()}
+    assert set(keys) == {"default", "ollama-local"}
+    assert keys["ollama-local"].provider == "ollama"

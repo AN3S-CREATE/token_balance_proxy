@@ -31,11 +31,12 @@ ProviderAdapter (ABC)
  ├─ chat_completion(request) -> ChatCompletionResponse       # non-streaming
  └─ chat_completion_stream(request) -> AsyncIterator[bytes]  # SSE chunks, passthrough
 
-OpenAICompatibleAdapter(ProviderAdapter)   # OpenAI, xAI/Grok, Groq — all speak the same wire format
-OllamaAdapter(ProviderAdapter)             # Phase 4 — local, no key, different base URL convention
+OpenAICompatibleAdapter(ProviderAdapter)   # OpenAI, xAI/Grok, Groq, AND Ollama — see below
 ```
 
-Every provider adapter takes a `base_url` and a backend key from config; `OpenAICompatibleAdapter` covers OpenAI, xAI, and Groq today because they all implement the same `/chat/completions` request/response shape — the adapter is parameterized by base URL and auth header, not re-implemented per provider. Ollama gets its own adapter later because it has no API key and a different completion shape for some endpoints.
+Every provider adapter takes a `base_url` and a backend key from config; `OpenAICompatibleAdapter` covers OpenAI, xAI, and Groq because they all implement the same `/chat/completions` request/response shape — the adapter is parameterized by base URL and auth header, not re-implemented per provider.
+
+**Ollama turned out not to need its own adapter class.** The original plan (see IMPLEMENTATION_ROADMAP.md's Phase 4) was a separate `OllamaAdapter` for "no key, different base URL convention." But Ollama ships its own OpenAI-compatible `/v1/chat/completions` and `/v1/models` endpoints, so from this codebase's perspective it's just another `OpenAICompatibleAdapter` instance — `base_url` pointing at the local Ollama install, `api_key` an unused placeholder string (Ollama's OpenAI-compat layer ignores auth). What Ollama does need, and what actually justified a Phase 4 change, is **request routing**: a backend key with `provider: "ollama"` is kept in a separate candidate pool from every cost-bearing provider, selected only when the client requests a model with the `ollama/<model>` prefix (stripped before forwarding). Without that separation, a typo'd model name could silently round-robin onto whichever pool happened to have a matching id — see `_split_model`/`_filter_by_pool` in `routers/openai_compat.py`.
 
 ## Data model (SQLite, one file: `data/tokenbalancer.db`)
 
