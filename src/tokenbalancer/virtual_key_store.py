@@ -196,7 +196,7 @@ class VirtualKeyStore:
                        MAX(u.last_used_at) AS last_used_at
                 FROM virtual_keys vk
                 LEFT JOIN virtual_key_usage u ON u.virtual_key_id = vk.id
-                GROUP BY project_tag
+                GROUP BY COALESCE(vk.project_tag, '(untagged)')
                 ORDER BY requests DESC
                 """
             )

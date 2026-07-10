@@ -190,3 +190,24 @@ async def test_usage_by_project_tag_includes_keys_with_zero_usage(tmp_path):
 
     assert rollup["dormant-project"]["requests"] == 0
     assert rollup["dormant-project"]["tokens"] == 0
+
+
+@pytest.mark.asyncio
+async def test_usage_by_project_tag_merges_literal_untagged_string_with_actual_nulls(tmp_path):
+    # Regression: GROUP BY project_tag (the bare alias) resolves in SQLite to
+    # the raw vk.project_tag column, not the COALESCE expression — a key
+    # explicitly tagged with the literal string "(untagged)" would then land
+    # in its own group, separate from actually-untagged (NULL) keys, even
+    # though both display as "(untagged)". Must GROUP BY the COALESCE
+    # expression itself so both collapse into one row.
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    await store.create_key(label="actually untagged", owner=None, rate_limit_per_min=60)
+    await store.create_key(label="literally tagged '(untagged)'", owner=None, rate_limit_per_min=60, project_tag="(untagged)")
+
+    rollup = await store.usage_by_project_tag()
+
+    untagged_rows = [row for row in rollup if row["project_tag"] == "(untagged)"]
+    assert len(untagged_rows) == 1
+    assert untagged_rows[0]["virtual_keys"] == 2
