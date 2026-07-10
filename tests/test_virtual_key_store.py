@@ -55,6 +55,65 @@ async def test_load_cache_populates_from_db(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_update_key_changes_metadata_and_refreshes_cache(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, token = await store.create_key(label="old label", owner="alice", rate_limit_per_min=10)
+
+    updated = await store.update_key(key.id, rate_limit_per_min=200)
+
+    assert updated.rate_limit_per_min == 200
+    assert updated.label == "old label"  # untouched fields preserved
+    assert updated.owner == "alice"
+    # cache reflects the update immediately, same token still resolves
+    cached = store.get_by_token(token)
+    assert cached.rate_limit_per_min == 200
+
+
+@pytest.mark.asyncio
+async def test_update_key_can_explicitly_clear_owner_to_none(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, _ = await store.create_key(label="k", owner="alice", rate_limit_per_min=60)
+
+    # owner=None must clear the field, not be treated as "leave unchanged" —
+    # that's the whole reason update_key uses an _UNSET sentinel default
+    # instead of None.
+    cleared = await store.update_key(key.id, owner=None)
+    assert cleared.owner is None
+
+    # omitting owner entirely (not passing it at all) must leave it as-is
+    unchanged = await store.update_key(key.id, label="new label")
+    assert unchanged.owner is None  # still cleared from the previous call
+    assert unchanged.label == "new label"
+
+
+@pytest.mark.asyncio
+async def test_update_key_can_disable_without_changing_token(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+    key, token = await store.create_key(label="k", owner=None, rate_limit_per_min=60)
+
+    await store.update_key(key.id, enabled=False)
+    assert store.get_by_token(token).enabled is False
+
+    await store.update_key(key.id, enabled=True)
+    assert store.get_by_token(token).enabled is True
+
+
+@pytest.mark.asyncio
+async def test_update_key_returns_none_for_unknown_id(tmp_path):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = VirtualKeyStore(db_path)
+
+    assert await store.update_key("does-not-exist", label="x") is None
+
+
+@pytest.mark.asyncio
 async def test_delete_key_removes_from_cache(tmp_path):
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)

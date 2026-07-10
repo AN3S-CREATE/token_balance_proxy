@@ -29,6 +29,8 @@ class SelectionStrategy(ABC):
     and `candidates` is guaranteed non-empty.
     """
 
+    name: str = ""
+
     @abstractmethod
     def choose(self, candidates: list[BackendKey], state: dict[str, KeyLoadState]) -> BackendKey: ...
 
@@ -43,12 +45,16 @@ class LeastLoadedStrategy(SelectionStrategy):
     unchanged from the original hardcoded behavior.
     """
 
+    name = "least_loaded"
+
     def choose(self, candidates: list[BackendKey], state: dict[str, KeyLoadState]) -> BackendKey:
         return min(candidates, key=lambda c: (state[c.id].in_flight, state[c.id].last_picked_seq))
 
 
 class RoundRobinStrategy(SelectionStrategy):
     """Strict rotation by recency, ignoring in-flight load entirely."""
+
+    name = "round_robin"
 
     def choose(self, candidates: list[BackendKey], state: dict[str, KeyLoadState]) -> BackendKey:
         return min(candidates, key=lambda c: state[c.id].last_picked_seq)
@@ -62,15 +68,15 @@ class WeightedRandomStrategy(SelectionStrategy):
     needed until someone actually hits that case.
     """
 
+    name = "weighted"
+
     def choose(self, candidates: list[BackendKey], state: dict[str, KeyLoadState]) -> BackendKey:
         weights = [max(c.weight or 1, 1) for c in candidates]
         return random.choices(candidates, weights=weights, k=1)[0]
 
 
 STRATEGIES: dict[str, type[SelectionStrategy]] = {
-    "least_loaded": LeastLoadedStrategy,
-    "round_robin": RoundRobinStrategy,
-    "weighted": WeightedRandomStrategy,
+    cls.name: cls for cls in (LeastLoadedStrategy, RoundRobinStrategy, WeightedRandomStrategy)
 }
 
 
@@ -96,6 +102,19 @@ class KeySelector:
         self._state: dict[str, KeyLoadState] = {}
         self._seq = 0
         self._strategy = strategy or LeastLoadedStrategy()
+
+    @property
+    def strategy_name(self) -> str:
+        return self._strategy.name
+
+    def set_strategy(self, strategy: SelectionStrategy) -> None:
+        """Swap the active strategy at runtime — this is the live half of
+        TOKENBALANCER_SELECTION_STRATEGY hot-reload (see routers/admin.py's
+        PUT /admin/selection-strategy). The change is process-local only: a
+        restart reverts to whatever the env var says, since there's no
+        persistence layer for a single config string and adding one would be
+        disproportionate — see docs/ARCHITECTURE.md's config table."""
+        self._strategy = strategy
 
     def _state_for(self, key_id: str) -> KeyLoadState:
         return self._state.setdefault(key_id, KeyLoadState())

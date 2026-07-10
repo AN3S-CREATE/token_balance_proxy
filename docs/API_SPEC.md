@@ -43,3 +43,8 @@ Live since Phase 3:
 - `POST /admin/virtual-keys` — issue a virtual key (`label`, optional `owner`, optional `rate_limit_per_min` default 60). The plaintext `key` is returned once, in this response, and never again — only its SHA-256 hash is stored.
 - `GET /admin/virtual-keys` — list virtual keys with usage: id/label/owner/rate_limit_per_min/enabled/created_at plus requests/tokens/last_used_at. Never includes the key itself.
 - `DELETE /admin/virtual-keys/{id}` — revoke immediately (removed from both SQLite and the in-memory auth cache).
+
+Live since the config hot-reload audit:
+- `PATCH /admin/virtual-keys/{id}` — edit `label`/`owner`/`rate_limit_per_min`/`enabled` in place; the token never changes. Only fields present in the request body are changed. Takes effect on the client's very next request. `enabled: false` is a reversible soft revoke, unlike `DELETE`.
+- `GET /admin/selection-strategy` — the currently active key selection strategy (`least_loaded` | `round_robin` | `weighted`).
+- `PUT /admin/selection-strategy` — change it (`{"strategy": "..."}`), effective on the very next key pick. `400` on an unrecognized name. Ephemeral: a restart reverts to `TOKENBALANCER_SELECTION_STRATEGY` (see ARCHITECTURE.md).

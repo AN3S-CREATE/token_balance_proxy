@@ -7,6 +7,8 @@ from tokenbalancer.db import get_connection
 
 TOKEN_PREFIX = "tb-"
 
+_UNSET = object()  # distinguishes "field omitted" from "field explicitly set to None"
+
 
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
@@ -84,6 +86,59 @@ class VirtualKeyStore:
 
     async def list_keys(self) -> list[VirtualKey]:
         return await self._list_from_db()
+
+    async def update_key(
+        self,
+        key_id: str,
+        *,
+        label: str | None = _UNSET,
+        owner: str | None = _UNSET,
+        rate_limit_per_min: int | None = _UNSET,
+        enabled: bool | None = _UNSET,
+    ) -> VirtualKey | None:
+        """Edit an existing key's metadata/limits/enabled state in place — the token
+        itself never changes. This is the actual hot-reload path for virtual keys:
+        before this, the only way to change a client's rate limit was to delete and
+        recreate the key, which issues a new token and breaks that client.
+
+        Omit a parameter (or leave it at its _UNSET default) to leave that field
+        alone. Passing `owner=None` explicitly clears it — that's why _UNSET, not
+        None, is the "leave as-is" sentinel: `owner` is itself a nullable field,
+        so None has to be a meaningful value a caller can set.
+        """
+        existing = await self._get_from_db(key_id)
+        if existing is None:
+            return None
+
+        new_label = existing.label if label is _UNSET else label
+        new_owner = existing.owner if owner is _UNSET else owner
+        new_rate_limit = existing.rate_limit_per_min if rate_limit_per_min is _UNSET else rate_limit_per_min
+        new_enabled = existing.enabled if enabled is _UNSET else enabled
+
+        conn = await get_connection(self._db_path)
+        try:
+            await conn.execute(
+                "UPDATE virtual_keys SET label = ?, owner = ?, rate_limit_per_min = ?, enabled = ? WHERE id = ?",
+                (new_label, new_owner, new_rate_limit, 1 if new_enabled else 0, key_id),
+            )
+            await conn.commit()
+        finally:
+            await conn.close()
+
+        # Built in memory rather than re-read from the DB: avoids both a redundant
+        # round trip and a race where a concurrent delete between the UPDATE and a
+        # SELECT would otherwise turn into a crash instead of a clean result.
+        updated = VirtualKey(
+            id=existing.id,
+            key_hash=existing.key_hash,
+            label=new_label,
+            owner=new_owner,
+            rate_limit_per_min=new_rate_limit,
+            enabled=new_enabled,
+            created_at=existing.created_at,
+        )
+        self._cache[updated.key_hash] = updated
+        return updated
 
     async def delete_key(self, key_id: str) -> None:
         conn = await get_connection(self._db_path)

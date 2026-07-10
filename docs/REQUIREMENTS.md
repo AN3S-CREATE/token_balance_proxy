@@ -19,7 +19,7 @@ NICE items are explicitly out of scope for v1 — tracked so we don't accidental
 ## SHOULD (v1, can slip to a fast-follow phase)
 
 - ~~Pluggable selection strategies (round-robin, least-loaded, weighted) behind one interface.~~ Done — see `selection.SelectionStrategy` and `TOKENBALANCER_SELECTION_STRATEGY`.
-- Config hot-reload for backend/virtual keys without a container restart.
+- ~~Config hot-reload for backend/virtual keys without a container restart.~~ Done — see ARCHITECTURE.md's "What's hot-reloadable vs. what needs a restart" table for the full audit, including the two gaps it found and closed: virtual keys previously had no in-place edit (only delete+recreate, which broke the client's token), and the selection strategy had no live-update path at all.
 - ~~Backend key encryption at rest (Fernet, key supplied via env, documented as the one secret that matters).~~ Done — see `encryption.py`.
 
 ## NICE (explicitly deferred past v1)
