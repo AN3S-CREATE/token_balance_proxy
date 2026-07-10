@@ -7,17 +7,25 @@ _SENSITIVE_KEY_PATTERN = re.compile(r"(key|token|secret|authorization|password)"
 _REDACTED = "***redacted***"
 
 
+def _redact(value, field_name=None):
+    if isinstance(value, dict):
+        return {k: _redact(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact(v, field_name) for v in value]
+    if isinstance(value, str) and field_name and _SENSITIVE_KEY_PATTERN.search(field_name):
+        return _REDACTED
+    return value
+
+
 def _redact_sensitive_fields(_logger, _method_name, event_dict):
-    """Never let anything shaped like a credential reach the log sink.
+    """Never let anything shaped like a credential reach the log sink, at any nesting depth
+    (e.g. a logged headers dict or request payload, not just top-level fields).
 
     Only redacts string values — booleans/counts like `backend_key_configured`
     are metadata about a credential, not the credential itself, and are safe
     (and useful) to log as-is.
     """
-    for field_name, value in list(event_dict.items()):
-        if isinstance(value, str) and _SENSITIVE_KEY_PATTERN.search(field_name):
-            event_dict[field_name] = _REDACTED
-    return event_dict
+    return _redact(event_dict)
 
 
 def configure_logging(log_level: str = "INFO") -> None:

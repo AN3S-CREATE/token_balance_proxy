@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src ./src
 COPY pyproject.toml .
 
-RUN mkdir -p /app/data && chown -R tokenbalancer:tokenbalancer /app
+RUN mkdir -p /app/data && chown -R tokenbalancer:tokenbalancer /app/data
 
 ENV PYTHONPATH=/app/src \
     PYTHONUNBUFFERED=1
