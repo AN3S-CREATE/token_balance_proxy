@@ -23,6 +23,7 @@ class BackendKeyCreate(BaseModel):
     label: str
     api_key: str
     base_url: str
+    weight: int = 1
 
 
 class BackendKeyPublic(BaseModel):
@@ -31,13 +32,14 @@ class BackendKeyPublic(BaseModel):
     label: str
     base_url: str
     enabled: bool
+    weight: int
     created_at: str
 
     @classmethod
     def from_key(cls, key: BackendKey) -> "BackendKeyPublic":
         return cls(
             id=key.id, provider=key.provider, label=key.label, base_url=key.base_url,
-            enabled=key.enabled, created_at=key.created_at,
+            enabled=key.enabled, weight=key.weight, created_at=key.created_at,
         )
 
 
@@ -50,6 +52,7 @@ async def create_backend_key(request: Request, body: BackendKeyCreate) -> Backen
         label=body.label,
         api_key=body.api_key,
         base_url=body.base_url,
+        weight=body.weight,
     )
     return BackendKeyPublic.from_key(key)
 

@@ -5,7 +5,7 @@ from tokenbalancer.routers.openai_compat import _filter_by_pool, _split_model
 def _key(key_id: str, provider: str) -> BackendKey:
     return BackendKey(
         id=key_id, provider=provider, label=key_id, api_key="x", base_url="http://x",
-        enabled=True, created_at="now",
+        enabled=True, weight=1, created_at="now",
     )
 
 
