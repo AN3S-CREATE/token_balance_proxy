@@ -39,6 +39,13 @@ class Settings(BaseSettings):
 
     db_path: str = "data/tokenbalancer.db"
 
+    # Encrypts backend_keys.api_key at rest (see encryption.py). If unset, a
+    # key is generated and persisted next to the database on first run — set
+    # this explicitly for anything beyond local/dev use, since a key file
+    # sitting next to its own database is a weaker guarantee than a secret
+    # held elsewhere (a real secrets manager, a separate volume, etc.).
+    encryption_key: str | None = None
+
 
 @lru_cache
 def get_settings() -> Settings:

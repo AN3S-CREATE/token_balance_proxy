@@ -1,6 +1,7 @@
 import time
 import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import structlog
@@ -9,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from tokenbalancer.config import get_settings
 from tokenbalancer.db import init_db
+from tokenbalancer.encryption import load_or_create_fernet
 from tokenbalancer.key_store import KeyStore
 from tokenbalancer.logging import configure_logging, get_logger
 from tokenbalancer.rate_limiter import RateLimiter
@@ -28,7 +30,10 @@ async def lifespan(app: FastAPI):
 
     await init_db(settings.db_path)
 
-    key_store = KeyStore(settings.db_path)
+    key_file_path = str(Path(settings.db_path).parent / "encryption.key")
+    fernet = load_or_create_fernet(settings.encryption_key, key_file_path)
+
+    key_store = KeyStore(settings.db_path, fernet)
     await key_store.seed_from_settings(settings)
 
     virtual_key_store = VirtualKeyStore(settings.db_path)

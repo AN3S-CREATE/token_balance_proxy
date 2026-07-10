@@ -2,6 +2,8 @@ import json
 import uuid
 from dataclasses import dataclass
 
+from cryptography.fernet import Fernet
+
 from tokenbalancer.config import Settings
 from tokenbalancer.db import get_connection
 from tokenbalancer.logging import get_logger
@@ -21,10 +23,22 @@ class BackendKey:
 
 
 class KeyStore:
-    """SQLite-backed backend key registry. One row per backend account/key."""
+    """SQLite-backed backend key registry. One row per backend account/key.
 
-    def __init__(self, db_path: str) -> None:
+    api_key is encrypted at rest with the Fernet instance passed in (see
+    encryption.py) — the plaintext only ever exists in memory, for the
+    duration of an outbound call to that backend.
+    """
+
+    def __init__(self, db_path: str, fernet: Fernet) -> None:
         self._db_path = db_path
+        self._fernet = fernet
+
+    def _encrypt(self, plaintext: str) -> str:
+        return self._fernet.encrypt(plaintext.encode()).decode()
+
+    def _decrypt(self, ciphertext: str) -> str:
+        return self._fernet.decrypt(ciphertext.encode()).decode()
 
     async def seed_from_settings(self, settings: Settings) -> None:
         """First-run convenience: if the table is empty, populate it from .env
@@ -83,7 +97,7 @@ class KeyStore:
                     api_key = excluded.api_key,
                     base_url = excluded.base_url
                 """,
-                (key_id, provider, label, api_key, base_url),
+                (key_id, provider, label, self._encrypt(api_key), base_url),
             )
             await conn.execute(
                 "INSERT OR IGNORE INTO backend_key_usage (backend_key_id) VALUES (?)", (key_id,)
@@ -140,13 +154,12 @@ class KeyStore:
             await conn.close()
         return [dict(row) for row in rows]
 
-    @staticmethod
-    def _row_to_key(row) -> BackendKey:
+    def _row_to_key(self, row) -> BackendKey:
         return BackendKey(
             id=row["id"],
             provider=row["provider"],
             label=row["label"],
-            api_key=row["api_key"],
+            api_key=self._decrypt(row["api_key"]),
             base_url=row["base_url"],
             enabled=bool(row["enabled"]),
             created_at=row["created_at"],

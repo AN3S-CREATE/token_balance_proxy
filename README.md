@@ -89,3 +89,4 @@ pytest
 
 - **One SQLite file** (`data/tokenbalancer.db`), not Postgres/Redis — easy to back up with a plain `rsync`. This is why we didn't just adopt LiteLLM (see `docs/VIBECODING_GUIDE.md`).
 - **Single Uvicorn worker, by design** — the key-selection and rate-limit state live in process memory for hot-path speed; running multiple workers would give each an inconsistent view of backend load. See `docs/ARCHITECTURE.md`.
+- **Backend keys are encrypted at rest** — if you don't set `TOKENBALANCER_ENCRYPTION_KEY`, a key is generated and saved to `data/encryption.key` on first run. Back that file up alongside the database; losing it makes every stored backend key unrecoverable (you'd need to re-add them via the admin API).

@@ -5,10 +5,10 @@ from tokenbalancer.key_store import KeyStore
 
 
 @pytest.mark.asyncio
-async def test_create_and_list_keys(tmp_path):
+async def test_create_and_list_keys(tmp_path, fernet):
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)
-    store = KeyStore(db_path)
+    store = KeyStore(db_path, fernet)
 
     await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x")
 
@@ -23,10 +23,27 @@ async def test_create_and_list_keys(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_delete_key(tmp_path):
+async def test_api_key_is_encrypted_at_rest(tmp_path, fernet):
+    import aiosqlite
+
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)
-    store = KeyStore(db_path)
+    store = KeyStore(db_path, fernet)
+    await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-super-secret", base_url="http://x")
+
+    async with aiosqlite.connect(db_path) as conn:
+        cursor = await conn.execute("SELECT api_key FROM backend_keys WHERE id = 'k1'")
+        row = await cursor.fetchone()
+
+    assert "sk-super-secret" not in row[0]
+    assert fernet.decrypt(row[0].encode()).decode() == "sk-super-secret"
+
+
+@pytest.mark.asyncio
+async def test_delete_key(tmp_path, fernet):
+    db_path = str(tmp_path / "test.db")
+    await init_db(db_path)
+    store = KeyStore(db_path, fernet)
     await store.create_key(key_id="k1", provider="openai", label="Key 1", api_key="sk-1", base_url="http://x")
 
     await store.delete_key("k1")
@@ -35,12 +52,12 @@ async def test_delete_key(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_seed_from_settings_only_seeds_once(tmp_path):
+async def test_seed_from_settings_only_seeds_once(tmp_path, fernet):
     from tokenbalancer.config import Settings
 
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)
-    store = KeyStore(db_path)
+    store = KeyStore(db_path, fernet)
     # _env_file=None: don't let a developer's real .env (which may itself define
     # backend keys) leak into this test — it must be hermetic regardless of cwd state.
     settings = Settings(
@@ -58,12 +75,12 @@ async def test_seed_from_settings_only_seeds_once(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_seed_from_settings_adds_ollama_by_default(tmp_path):
+async def test_seed_from_settings_adds_ollama_by_default(tmp_path, fernet):
     from tokenbalancer.config import Settings
 
     db_path = str(tmp_path / "test.db")
     await init_db(db_path)
-    store = KeyStore(db_path)
+    store = KeyStore(db_path, fernet)
     settings = Settings(_env_file=None, backend_api_key="sk-legacy", db_path=db_path)
 
     await store.seed_from_settings(settings)
