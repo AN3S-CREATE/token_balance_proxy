@@ -24,7 +24,7 @@ NICE items are explicitly out of scope for v1 — tracked so we don't accidental
 
 ## NICE (explicitly deferred past v1)
 
-- Full audit logging (redacted) for legal/OSINT workflows.
+- ~~Full audit logging (redacted) for legal/OSINT workflows.~~ Done — every mutating admin action (backend/virtual key CRUD, selection strategy changes) and every client-facing chat completion outcome lands in the `audit_log` table, redacted the same way structured logs are, readable via `GET /admin/audit-log`. Scope note: this is metadata (who/what/when/outcome), never prompt or response content — see ARCHITECTURE.md. Writes go through the same fire-and-forget queue as usage accounting: a write failure (disk full, DB locked) is logged and dropped rather than blocking the request, the same tradeoff already accepted for usage accounting below — a deliberate choice for a local-first tool, not a compliance-grade tamper-evident log.
 - ~~Cost attribution / project tagging rollups for Veralogix-style reporting.~~ Done — `project_tag` on virtual keys, `GET /admin/usage-by-project`. Volume-based (requests/tokens), not a dollar figure; real cost attribution would need a per-model/provider pricing table, which is a separate, larger feature.
 - Web usage dashboard (the SQLite data is there from day one; UI is a later, separate project).
 - Prompt classification / PII redaction middleware hooks.

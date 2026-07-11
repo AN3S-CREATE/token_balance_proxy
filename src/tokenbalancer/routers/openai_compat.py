@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from tokenbalancer.adapters.errors import UpstreamError
 from tokenbalancer.adapters.openai_compatible import OpenAICompatibleAdapter
+from tokenbalancer.audit import AuditEvent
 from tokenbalancer.key_store import BackendKey, KeyStore
 from tokenbalancer.logging import get_logger
 from tokenbalancer.rate_limiter import RateLimiter
@@ -103,6 +104,35 @@ def _adapter_for(key: BackendKey, client: httpx.AsyncClient) -> OpenAICompatible
     return OpenAICompatibleAdapter(base_url=key.base_url, api_key=key.api_key, client=client)
 
 
+def _record_chat_audit(
+    usage_writer: UsageWriter,
+    *,
+    request_id: str,
+    virtual_key_id: str,
+    client_model: str,
+    outcome: str,
+    status_code: int,
+    backend_key_id: str | None = None,
+) -> None:
+    """One audit row per client-facing outcome — not per backend-key retry
+    attempt — so this is the record that answers "what did this virtual key
+    get back," which is the OSINT/legal-relevant question, not "how many
+    backends did the proxy try internally." """
+    usage_writer.record(
+        AuditEvent(
+            action="chat.completion",
+            actor_type="virtual_key",
+            actor_id=virtual_key_id,
+            resource_type="model",
+            resource_id=client_model,
+            outcome=outcome,
+            status_code=status_code,
+            request_id=request_id,
+            details={"backend_key_id": backend_key_id} if backend_key_id else None,
+        )
+    )
+
+
 @router.get("/models")
 async def list_models(request: Request, _vkey: VirtualKey = Depends(resolve_virtual_key)) -> JSONResponse:
     key_store: KeyStore = request.app.state.key_store
@@ -147,16 +177,21 @@ async def chat_completions(
     all_keys = await key_store.list_keys(enabled_only=True)
     candidates = _filter_by_pool(all_keys, want_ollama=is_ollama)
     if not candidates:
-        return _error_response(_no_keys_error(is_ollama=is_ollama), request_id)
+        no_keys = _no_keys_error(is_ollama=is_ollama)
+        _record_chat_audit(
+            usage_writer, request_id=request_id, virtual_key_id=vkey.id, client_model=body.model,
+            outcome="error", status_code=no_keys.status_code,
+        )
+        return _error_response(no_keys, request_id)
 
     max_attempts = min(len(candidates), MAX_ATTEMPTS_CAP)
 
     if body.stream:
         return await _chat_completions_stream(
-            candidates, payload, max_attempts, client, selector, usage_writer, vkey.id, request_id
+            candidates, payload, max_attempts, client, selector, usage_writer, vkey.id, request_id, body.model
         )
     return await _chat_completions_sync(
-        candidates, payload, max_attempts, client, selector, usage_writer, vkey.id, request_id
+        candidates, payload, max_attempts, client, selector, usage_writer, vkey.id, request_id, body.model
     )
 
 
@@ -169,6 +204,7 @@ async def _chat_completions_sync(
     usage_writer: UsageWriter,
     virtual_key_id: str,
     request_id: str,
+    client_model: str,
 ) -> JSONResponse:
     last_error: UpstreamError | None = None
 
@@ -191,6 +227,10 @@ async def _chat_completions_sync(
                 selector.cooldown(key.id, exc.retry_after or DEFAULT_COOLDOWN_SECONDS)
                 continue
             usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id))
+            _record_chat_audit(
+                usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+                outcome="error", status_code=exc.status_code, backend_key_id=key.id,
+            )
             return _error_response(exc, request_id)
 
         selector.finish_request(key.id)
@@ -204,12 +244,19 @@ async def _chat_completions_sync(
             )
         )
         usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id, tokens=usage.get("total_tokens")))
+        _record_chat_audit(
+            usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+            outcome="success", status_code=200, backend_key_id=key.id,
+        )
         return JSONResponse(content=result, headers={"X-Request-ID": request_id})
 
     usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id))
-    if last_error is not None:
-        return _error_response(last_error, request_id)
-    return _error_response(_all_exhausted_error(selector.soonest_available_in(candidates)), request_id)
+    final_error = last_error or _all_exhausted_error(selector.soonest_available_in(candidates))
+    _record_chat_audit(
+        usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+        outcome="error", status_code=final_error.status_code,
+    )
+    return _error_response(final_error, request_id)
 
 
 async def _chat_completions_stream(
@@ -221,6 +268,7 @@ async def _chat_completions_stream(
     usage_writer: UsageWriter,
     virtual_key_id: str,
     request_id: str,
+    client_model: str,
 ) -> StreamingResponse | JSONResponse:
     last_error: UpstreamError | None = None
 
@@ -246,6 +294,10 @@ async def _chat_completions_stream(
                 selector.cooldown(key.id, exc.retry_after or DEFAULT_COOLDOWN_SECONDS)
                 continue
             usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id))
+            _record_chat_audit(
+                usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+                outcome="error", status_code=exc.status_code, backend_key_id=key.id,
+            )
             return _error_response(exc, request_id)
 
         # Streaming has started against this key: no more retries from here.
@@ -253,6 +305,10 @@ async def _chat_completions_stream(
         # so we never risk double-billing or duplicate partial output.
         usage_writer.record(BackendUsageEvent(backend_key_id=key.id, success=True))
         usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id))
+        _record_chat_audit(
+            usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+            outcome="success", status_code=200, backend_key_id=key.id,
+        )
 
         async def forward(key_id=key.id, first=first_chunk, rest=stream_iter):
             try:
@@ -268,6 +324,9 @@ async def _chat_completions_stream(
         return StreamingResponse(forward(), media_type="text/event-stream", headers={"X-Request-ID": request_id})
 
     usage_writer.record(VirtualKeyUsageEvent(virtual_key_id=virtual_key_id))
-    if last_error is not None:
-        return _error_response(last_error, request_id)
-    return _error_response(_all_exhausted_error(selector.soonest_available_in(candidates)), request_id)
+    final_error = last_error or _all_exhausted_error(selector.soonest_available_in(candidates))
+    _record_chat_audit(
+        usage_writer, request_id=request_id, virtual_key_id=virtual_key_id, client_model=client_model,
+        outcome="error", status_code=final_error.status_code,
+    )
+    return _error_response(final_error, request_id)

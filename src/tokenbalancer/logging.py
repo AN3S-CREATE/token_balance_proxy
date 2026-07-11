@@ -29,6 +29,13 @@ def _redact(value, field_name=None):
     return value
 
 
+def redact(value):
+    """Public entry point for the same field-name-based redaction the log
+    processors use, for callers that need it outside a structlog pipeline
+    (e.g. audit_log detail blobs before they're persisted)."""
+    return _redact(value)
+
+
 def _redact_sensitive_fields(_logger, _method_name, event_dict):
     """Never let anything shaped like a credential reach the log sink, at any nesting depth
     (e.g. a logged headers dict or request payload, not just top-level fields).

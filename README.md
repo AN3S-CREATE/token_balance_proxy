@@ -59,6 +59,15 @@ curl localhost:8000/admin/usage-by-project -H "X-Admin-Key: change-me"
 
 This is request/token volume, not a dollar figure — there's no per-model pricing table behind it.
 
+Every admin change and every client-facing chat completion outcome is written to a redacted audit trail — useful for legal/OSINT-style "who did what, when":
+
+```bash
+curl "localhost:8000/admin/audit-log?limit=20" -H "X-Admin-Key: change-me"
+# -> [{"action": "chat.completion", "actor_type": "virtual_key", "actor_id": "...", "resource_id": "gpt-4o-mini", "outcome": "success", "status_code": 200, "created_at": "...", ...}, ...]
+```
+
+It's metadata only (who/what/when/outcome) — never prompt or response content — and filterable by `action`/`actor_id`.
+
 ### Local Ollama
 
 If you have [Ollama](https://ollama.com) running on your host machine, it's already wired up — a zero-cost, keyless backend key is seeded automatically (`TOKENBALANCER_OLLAMA_ENABLED=true` by default). Route to it with the `ollama/` prefix:

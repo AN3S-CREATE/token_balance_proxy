@@ -4,9 +4,11 @@ import uuid
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
+from tokenbalancer.audit import AuditEvent, query_audit_log
 from tokenbalancer.config import get_settings
 from tokenbalancer.key_store import BackendKey, KeyStore
 from tokenbalancer.selection import STRATEGIES, KeySelector
+from tokenbalancer.usage_writer import UsageWriter
 from tokenbalancer.virtual_key_store import VirtualKeyStore
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -16,6 +18,24 @@ async def require_admin_key(x_admin_key: str | None = Header(default=None)) -> N
     expected = get_settings().admin_master_key
     if not expected or not x_admin_key or not hmac.compare_digest(x_admin_key, expected):
         raise HTTPException(status_code=401, detail="missing or invalid X-Admin-Key")
+
+
+def _audit(request: Request, *, action: str, resource_type: str, resource_id: str, details: dict | None = None) -> None:
+    """Every mutating admin endpoint calls this after the change succeeds — the
+    shared master key has no per-admin identity, so actor_id is left unset;
+    action + resource_id is enough to answer "what changed and when" for the
+    audit trail (see GET /admin/audit-log)."""
+    usage_writer: UsageWriter = request.app.state.usage_writer
+    usage_writer.record(
+        AuditEvent(
+            action=action,
+            actor_type="admin",
+            resource_type=resource_type,
+            resource_id=resource_id,
+            request_id=getattr(request.state, "request_id", None),
+            details=details,
+        )
+    )
 
 
 class BackendKeyCreate(BaseModel):
@@ -55,6 +75,10 @@ async def create_backend_key(request: Request, body: BackendKeyCreate) -> Backen
         base_url=body.base_url,
         weight=body.weight,
     )
+    _audit(
+        request, action="backend_key.create", resource_type="backend_key", resource_id=key.id,
+        details={"provider": key.provider, "label": key.label, "base_url": key.base_url, "weight": key.weight},
+    )
     return BackendKeyPublic.from_key(key)
 
 
@@ -69,6 +93,7 @@ async def list_backend_keys(request: Request) -> list[BackendKeyPublic]:
 async def delete_backend_key(request: Request, key_id: str) -> dict:
     key_store: KeyStore = request.app.state.key_store
     await key_store.delete_key(key_id)
+    _audit(request, action="backend_key.delete", resource_type="backend_key", resource_id=key_id)
     return {"deleted": key_id}
 
 
@@ -101,6 +126,7 @@ async def set_selection_strategy(request: Request, body: SelectionStrategyUpdate
         )
     selector: KeySelector = request.app.state.key_selector
     selector.set_strategy(strategy_cls())
+    _audit(request, action="selection_strategy.update", resource_type="selection_strategy", resource_id=body.strategy)
     return {"strategy": body.strategy}
 
 
@@ -129,6 +155,13 @@ async def create_virtual_key(request: Request, body: VirtualKeyCreate) -> Virtua
     key, token = await store.create_key(
         label=body.label, owner=body.owner, project_tag=body.project_tag,
         rate_limit_per_min=body.rate_limit_per_min,
+    )
+    _audit(
+        request, action="virtual_key.create", resource_type="virtual_key", resource_id=key.id,
+        details={
+            "label": key.label, "owner": key.owner, "project_tag": key.project_tag,
+            "rate_limit_per_min": key.rate_limit_per_min,
+        },
     )
     return VirtualKeyCreated(
         id=key.id, key=token, label=key.label, owner=key.owner, project_tag=key.project_tag,
@@ -181,9 +214,11 @@ async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpda
     # exclude_unset (not exclude_none): a field explicitly sent as `null` — e.g.
     # {"owner": null} to clear it — must still reach update_key as None, not be
     # dropped. Only fields absent from the request body are omitted here.
-    updated = await store.update_key(key_id, **body.model_dump(exclude_unset=True))
+    changes = body.model_dump(exclude_unset=True)
+    updated = await store.update_key(key_id, **changes)
     if updated is None:
         raise HTTPException(status_code=404, detail=f"virtual key '{key_id}' not found")
+    _audit(request, action="virtual_key.update", resource_type="virtual_key", resource_id=key_id, details=changes)
     return VirtualKeyPublic(
         id=updated.id, label=updated.label, owner=updated.owner, project_tag=updated.project_tag,
         rate_limit_per_min=updated.rate_limit_per_min, enabled=updated.enabled, created_at=updated.created_at,
@@ -194,4 +229,22 @@ async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpda
 async def delete_virtual_key(request: Request, key_id: str) -> dict:
     store: VirtualKeyStore = request.app.state.virtual_key_store
     await store.delete_key(key_id)
+    _audit(request, action="virtual_key.delete", resource_type="virtual_key", resource_id=key_id)
     return {"deleted": key_id}
+
+
+@router.get("/audit-log", dependencies=[Depends(require_admin_key)])
+async def get_audit_log(
+    request: Request,
+    limit: int = 100,
+    offset: int = 0,
+    action: str | None = None,
+    actor_id: str | None = None,
+) -> list[dict]:
+    """Newest-first: every mutating admin action and every client-facing chat
+    completion outcome, redacted at write time. `action` and `actor_id` are
+    exact-match filters, e.g. `?action=chat.completion&actor_id=<virtual-key-id>`."""
+    settings = get_settings()
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    return await query_audit_log(settings.db_path, limit=limit, offset=offset, action=action, actor_id=actor_id)

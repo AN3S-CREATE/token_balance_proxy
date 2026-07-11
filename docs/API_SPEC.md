@@ -51,3 +51,6 @@ Live since the config hot-reload audit:
 
 Live since cost/project tagging:
 - `GET /admin/usage-by-project` — every virtual key's usage summed by `project_tag`: `project_tag`, `virtual_keys` (count sharing that tag), `requests`, `tokens`, `last_used_at`. Untagged keys are grouped under `"(untagged)"` rather than dropped. This is request/token volume, not a dollar cost — there's no per-model/provider pricing table behind it.
+
+Live since audit logging:
+- `GET /admin/audit-log` — the audit trail, newest first: every mutating admin action plus every client-facing chat completion outcome. Query params: `limit` (default 100, capped at 500), `offset`, `action` (exact match, e.g. `chat.completion`, `virtual_key.update`), `actor_id` (exact match — a virtual key's id; admin actions have no `actor_id`, use `resource_id` instead to find changes made *to* a given key). Each entry: `id`, `created_at`, `request_id`, `actor_type` (`admin` | `virtual_key`), `actor_id`, `action`, `resource_type`, `resource_id`, `outcome` (`success` | `error`), `status_code`, `details` (redacted JSON object, or `null`). Metadata only — never prompt/response content. See ARCHITECTURE.md's "Audit trail" section.
