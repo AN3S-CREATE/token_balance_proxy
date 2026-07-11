@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import dataclass
 
+from tokenbalancer.audit import AuditEvent, write_audit_event
 from tokenbalancer.db import get_connection
 from tokenbalancer.logging import get_logger
 
@@ -28,12 +29,16 @@ UsageEvent = BackendUsageEvent
 
 
 class UsageWriter:
-    """Single background writer for all usage accounting (backend keys and virtual keys alike).
+    """Single background writer for all usage accounting (backend keys and virtual keys
+    alike) and the audit trail (audit.py) — one queue, one connection, one task, so
+    there's never more than one writer touching SQLite at a time.
 
     record() is synchronous and never awaited on the request path — it just
     drops an event on a queue. If the DB is locked or the disk is full, the
     background task logs and drops the write; request serving is never
-    affected by usage-tracking failures.
+    affected by usage-tracking or audit-logging failures. That's a deliberate
+    tradeoff for a local-first tool, not a compliance-grade guarantee — see
+    REQUIREMENTS.md.
     """
 
     def __init__(self, db_path: str) -> None:
@@ -49,7 +54,14 @@ class UsageWriter:
         if self._task:
             await self._task
 
-    def record(self, event: BackendUsageEvent | VirtualKeyUsageEvent) -> None:
+    async def flush(self) -> None:
+        """Blocks until every event enqueued before this call has been written
+        (or dropped-and-logged, on a write failure) — useful for read-after-write
+        in tests and admin tooling, without giving up record()'s fire-and-forget
+        nature on the request path."""
+        await self._queue.join()
+
+    def record(self, event: BackendUsageEvent | VirtualKeyUsageEvent | AuditEvent) -> None:
         self._queue.put_nowait(event)
 
     async def _run(self) -> None:
@@ -58,15 +70,20 @@ class UsageWriter:
             while True:
                 event = await self._queue.get()
                 if event is _SENTINEL:
+                    self._queue.task_done()
                     break
                 try:
                     if isinstance(event, BackendUsageEvent):
                         await self._write_backend(conn, event)
-                    else:
+                    elif isinstance(event, VirtualKeyUsageEvent):
                         await self._write_virtual(conn, event)
+                    else:
+                        await write_audit_event(conn, event)
                     await conn.commit()
                 except Exception:
                     logger.exception("usage_write_failed", usage_event=repr(event))
+                finally:
+                    self._queue.task_done()
         finally:
             await conn.close()
 

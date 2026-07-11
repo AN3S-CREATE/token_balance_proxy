@@ -40,6 +40,22 @@ CREATE TABLE IF NOT EXISTS virtual_key_usage (
     tokens INTEGER NOT NULL DEFAULT 0,
     last_used_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    request_id TEXT,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    action TEXT NOT NULL,
+    resource_type TEXT,
+    resource_id TEXT,
+    outcome TEXT NOT NULL,
+    status_code INTEGER,
+    details TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
 """
 
 

@@ -51,11 +51,21 @@ A strategy only ever sees candidates already filtered to "available" (not in coo
 ## Data model (SQLite, one file: `data/tokenbalancer.db`)
 
 - `backend_keys` — id, provider, label, api_key (Fernet-encrypted at rest, see encryption.py), base_url, enabled, created_at
-- `backend_key_usage` — backend_key_id, requests, tokens_in, tokens_out, errors, last_used_at (rolled up; raw per-request log optional/NICE)
+- `backend_key_usage` — backend_key_id, requests, tokens_in, tokens_out, errors, last_used_at (rolled up)
 - `virtual_keys` — id, key_hash, label, owner, project_tag, rate_limit_per_min, enabled, created_at
 - `virtual_key_usage` — virtual_key_id, requests, tokens, last_used_at
+- `audit_log` — id, created_at, request_id, actor_type (`admin` | `virtual_key`), actor_id, action, resource_type, resource_id, outcome, status_code, details (JSON, redacted) — the raw per-request record `backend_key_usage`'s rollup doesn't keep; see "Audit trail" below.
 
-WAL mode is enabled at connection time. All writes go through one `asyncio.Queue` consumed by a single background task — this sidesteps SQLite's single-writer limitation without needing an external lock manager.
+WAL mode is enabled at connection time. Usage accounting and audit-log writes both go through the same one `asyncio.Queue` consumed by a single background task (`UsageWriter`, despite the name — see usage_writer.py) — this sidesteps SQLite's single-writer limitation without needing an external lock manager. Admin CRUD (creating/editing/deleting keys) writes directly instead, since those are low-frequency and not on the hot request path.
+
+## Audit trail
+
+`GET /admin/audit-log` (newest first, filterable by `action`/`actor_id`) answers "who did what, when" for legal/OSINT workflows — the original motivating use case (see VIBECODING_GUIDE.md). Two kinds of events land there:
+
+- Every mutating admin action — `backend_key.create`/`.delete`, `virtual_key.create`/`.update`/`.delete`, `selection_strategy.update` — recorded with `actor_type="admin"` (the shared master key has no per-admin identity to attribute finer than that) and `resource_id` set to whatever was changed.
+- Every client-facing chat completion outcome — `actor_type="virtual_key"`, `actor_id` the virtual key's id, `resource_id` the model the client asked for, `outcome`/`status_code` the result the client actually saw. One row per client-facing outcome, not one per internal backend-key retry — a request that failed against one backend key and succeeded on retry against another produces a single `success` row, because "what did this virtual key get back" is the audit-relevant question, not "how many backends did the proxy try internally."
+
+`details` is redacted with the same field-name rules the structured logs use (`logging.redact`) before it's persisted — but the real safeguard is upstream of that: nothing writes a virtual key's plaintext token or a backend `api_key` into an `AuditEvent.details` dict in the first place. **Scope note**: this is metadata only — action, actor, resource, outcome, timestamps. It never includes prompt or response content; that's a materially different (and larger) feature (see REQUIREMENTS.md's "Prompt classification / PII redaction" NICE item, still deferred). It's also not a tamper-evident or guaranteed-durable log: like usage accounting, a write failure (disk full, DB locked) is logged and the event dropped rather than blocking the request that triggered it — a deliberate tradeoff for a local-first tool, not a compliance-grade audit system.
 
 ## Request lifecycle (chat completions)
 
