@@ -107,6 +107,7 @@ async def set_selection_strategy(request: Request, body: SelectionStrategyUpdate
 class VirtualKeyCreate(BaseModel):
     label: str
     owner: str | None = None
+    project_tag: str | None = None
     rate_limit_per_min: int = 60
 
 
@@ -115,6 +116,7 @@ class VirtualKeyCreated(BaseModel):
     key: str
     label: str
     owner: str | None
+    project_tag: str | None
     rate_limit_per_min: int
     enabled: bool
     created_at: str
@@ -125,10 +127,11 @@ async def create_virtual_key(request: Request, body: VirtualKeyCreate) -> Virtua
     """The returned `key` is shown once, here, and never again — only its hash is stored."""
     store: VirtualKeyStore = request.app.state.virtual_key_store
     key, token = await store.create_key(
-        label=body.label, owner=body.owner, rate_limit_per_min=body.rate_limit_per_min
+        label=body.label, owner=body.owner, project_tag=body.project_tag,
+        rate_limit_per_min=body.rate_limit_per_min,
     )
     return VirtualKeyCreated(
-        id=key.id, key=token, label=key.label, owner=key.owner,
+        id=key.id, key=token, label=key.label, owner=key.owner, project_tag=key.project_tag,
         rate_limit_per_min=key.rate_limit_per_min, enabled=key.enabled, created_at=key.created_at,
     )
 
@@ -139,9 +142,20 @@ async def list_virtual_keys(request: Request) -> list[dict]:
     return await store.usage_snapshot()
 
 
+@router.get("/usage-by-project", dependencies=[Depends(require_admin_key)])
+async def usage_by_project(request: Request) -> list[dict]:
+    """Volume-based cost attribution rollup: every virtual key's usage, summed
+    by project_tag. Untagged keys are grouped under "(untagged)" rather than
+    dropped. This is request/token volume, not a dollar figure — there's no
+    per-model/provider pricing table backing it."""
+    store: VirtualKeyStore = request.app.state.virtual_key_store
+    return await store.usage_by_project_tag()
+
+
 class VirtualKeyUpdate(BaseModel):
     label: str | None = None
     owner: str | None = None
+    project_tag: str | None = None
     rate_limit_per_min: int | None = None
     enabled: bool | None = None
 
@@ -150,6 +164,7 @@ class VirtualKeyPublic(BaseModel):
     id: str
     label: str
     owner: str | None
+    project_tag: str | None
     rate_limit_per_min: int
     enabled: bool
     created_at: str
@@ -157,8 +172,8 @@ class VirtualKeyPublic(BaseModel):
 
 @router.patch("/virtual-keys/{key_id}", dependencies=[Depends(require_admin_key)])
 async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpdate) -> VirtualKeyPublic:
-    """Edits label/owner/rate limit/enabled in place — the token itself never
-    changes, and the change takes effect on the client's very next request
+    """Edits label/owner/project_tag/rate limit/enabled in place — the token itself
+    never changes, and the change takes effect on the client's very next request
     (the in-memory auth cache is refreshed as part of this call). Setting
     `enabled: false` is a soft revoke: unlike DELETE, it can be undone without
     the client needing a new key."""
@@ -170,7 +185,7 @@ async def update_virtual_key(request: Request, key_id: str, body: VirtualKeyUpda
     if updated is None:
         raise HTTPException(status_code=404, detail=f"virtual key '{key_id}' not found")
     return VirtualKeyPublic(
-        id=updated.id, label=updated.label, owner=updated.owner,
+        id=updated.id, label=updated.label, owner=updated.owner, project_tag=updated.project_tag,
         rate_limit_per_min=updated.rate_limit_per_min, enabled=updated.enabled, created_at=updated.created_at,
     )
 

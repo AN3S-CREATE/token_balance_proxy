@@ -25,7 +25,7 @@ NICE items are explicitly out of scope for v1 — tracked so we don't accidental
 ## NICE (explicitly deferred past v1)
 
 - Full audit logging (redacted) for legal/OSINT workflows.
-- Cost attribution / project tagging rollups for Veralogix-style reporting.
+- ~~Cost attribution / project tagging rollups for Veralogix-style reporting.~~ Done — `project_tag` on virtual keys, `GET /admin/usage-by-project`. Volume-based (requests/tokens), not a dollar figure; real cost attribution would need a per-model/provider pricing table, which is a separate, larger feature.
 - Web usage dashboard (the SQLite data is there from day one; UI is a later, separate project).
 - Prompt classification / PII redaction middleware hooks.
 - Multi-process / multi-worker horizontal scaling (see ARCHITECTURE.md — v1 is intentionally single-process).
