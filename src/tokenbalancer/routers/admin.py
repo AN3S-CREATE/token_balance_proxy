@@ -246,4 +246,5 @@ async def get_audit_log(
     exact-match filters, e.g. `?action=chat.completion&actor_id=<virtual-key-id>`."""
     settings = get_settings()
     limit = max(1, min(limit, 500))
+    offset = max(0, offset)
     return await query_audit_log(settings.db_path, limit=limit, offset=offset, action=action, actor_id=actor_id)

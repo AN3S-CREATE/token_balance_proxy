@@ -71,8 +71,10 @@ async def query_audit_log(
             params.append(actor_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.extend([limit, offset])
+        # rowid, not id (a random UUID unrelated to insertion order), breaks ties
+        # between rows that land in the same millisecond.
         rows = await conn.execute_fetchall(
-            f"SELECT * FROM audit_log {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            f"SELECT * FROM audit_log {where} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
             params,
         )
     finally:
