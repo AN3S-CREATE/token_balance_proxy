@@ -3,6 +3,7 @@ name = "tokenbalancer-proxy"
 version = "0.1.0"
 description = "Local-first, self-hosted API proxy that load-balances and rotates across multiple backend LLM account tokens."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.32",

@@ -8,7 +8,7 @@
 
 **A local-first, self-hosted API proxy that pools and rotates LLM provider keys behind one OpenAI-compatible endpoint — with per-client rate limits, cost attribution, and a redacted audit trail.**
 
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/) [![FastAPI](https://img.shields.io/badge/framework-FastAPI-009688)](https://fastapi.tiangolo.com/) [![Tests](https://img.shields.io/badge/tests-76%20passing-8EE000)](#getting-started) [![License](https://img.shields.io/badge/license-unspecified-lightgrey)](#license)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB)](https://www.python.org/) [![FastAPI](https://img.shields.io/badge/framework-FastAPI-009688)](https://fastapi.tiangolo.com/) [![Tests](https://img.shields.io/badge/tests-76%20passing-8EE000)](#getting-started) [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 
 ---
 
@@ -196,7 +196,6 @@ Documented honestly, most of these are conscious tradeoffs recorded in `docs/`, 
 | **Admin identity** | The admin API is gated by one shared master key with no per-admin identity — audit entries for admin actions record `actor_type: "admin"` but no individual actor. | Acceptable for the target team size; would need real admin accounts to scale further. |
 | **No web dashboard** | Every metric (usage, cost rollups, audit trail) is JSON-only; there is no bundled UI. | Explicitly out of scope for this repo per `REQUIREMENTS.md` — the JSON surface is designed to be UI-ready. |
 | **No prompt/PII redaction** | The audit trail and structured logs redact credentials by field name, but prompt/response *content* is never inspected or scrubbed. | Explicit non-goal — a separate, larger feature if ever needed. |
-| **No license file** | The repository does not currently declare a license. | Should be resolved before any external distribution. |
 | **Single SQLite file** | No built-in replication; the encryption key file and the DB file together are the entire secret/data surface. | Mitigated by WAL mode + single-writer discipline, but backup discipline is the operator's responsibility. |
 | **CI coverage** | 76 passing tests cover unit/integration/HTTP layers, but there is no automated Docker build verification wired into CI at present. | Manual `docker compose up --build` verification is the current gate. |
 
@@ -258,4 +257,4 @@ This is a small, opinionated codebase by design — read `docs/VIBECODING_GUIDE.
 
 ## License
 
-No license file is currently present in this repository. Treat all rights as reserved until one is added.
+Licensed under the [Apache License, Version 2.0](LICENSE). Copyright © 2026 Veralogix Group.
